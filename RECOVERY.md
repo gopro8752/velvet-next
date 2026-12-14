@@ -50,3 +50,5 @@ python3 tests/recovery_e2e.py --binary target/debug/velvet-backend
 ```
 
 The test runs on loopback with generated media, two synthetic news servers and an isolated database. It checks byte identity, fallback providers, verified look-ahead, temporary failures, shared rejection, analytics and persistence across a server restart.
+
+The test also reports median and 95th-percentile response time for 100 local HTTP requests to a known failed source after restart, following five warmup requests. This includes HTTP and test-client overhead. Each request must fail without another NZB download or provider check. The timing excludes the discovery of the original failure and startup of any replacement video.

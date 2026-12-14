@@ -102,18 +102,7 @@ final class StreamClient: StreamRepository {
     }
 
     func autoPick(_ streams: [StreamOption], preferredQuality: String, previousBingeGroup: String?) -> StreamOption? {
-        if streams.isEmpty { return nil }
-        let sorted = sortStreams(streams, preferredQuality: preferredQuality)
-            .filter { $0.startupReadiness?.status != "unavailable" }
-        guard let best = sorted.first else { return nil }
-        if let previousBingeGroup,
-           !previousBingeGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let match = sorted.first(where: { $0.bingeGroup == previousBingeGroup
-               && $0.quality == best.quality
-               && ($0.startupReadiness?.rank ?? 1) == (best.startupReadiness?.rank ?? 1) }) {
-            return match
-        }
-        return sorted.first
+        pickRanked(sortStreams(streams, preferredQuality: preferredQuality), previousBingeGroup: previousBingeGroup)
     }
 
     /// Read one cached snapshot for the whole list; the backend discovers media

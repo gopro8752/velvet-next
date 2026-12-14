@@ -569,15 +569,13 @@ final class PlayerViewModel: ObservableObject {
                 filenameOrTitle: stream.title, requestedSeason: season,
                 requestedEpisode: episode, seasonEpisodes: eps)
         }
-        let ranked = complete.enumerated()
-            .sorted { lhs, rhs in
-                let l = verdicts[lhs.element.url]?.sortRank == 2 ? 1 : 0
-                let r = verdicts[rhs.element.url]?.sortRank == 2 ? 1 : 0
-                if l != r { return l < r }
-                return lhs.offset < rhs.offset // stable, like StreamClient.sortStreams
-            }
-            .map(\.element)
-        return (ranked, verdicts)
+        // Keep the existing quality order within both partitions.
+        var preferred: [StreamOption] = [], mismatches: [StreamOption] = []
+        for stream in complete {
+            if case .mismatch = verdicts[stream.url] { mismatches.append(stream) }
+            else { preferred.append(stream) }
+        }
+        return (preferred + mismatches, verdicts)
     }
 
     private func isMismatch(_ stream: StreamOption) -> Bool {
@@ -622,34 +620,17 @@ final class PlayerViewModel: ObservableObject {
     private func playBest(from candidates: [StreamOption], remainder: [StreamOption] = []) {
         let usable = candidates.filter { !failedStreamUrls.contains($0.url) && !isBlocked($0)
             && $0.startupReadiness?.status != "unavailable" }
-        // Never auto-pick a release whose filename carries the WRONG episode's
-        // title while any confirmed/unknown candidate exists. autoPick re-sorts
-        // by quality (ordering alone can't demote a mismatch), so the MISMATCH
-        // pool is filtered OUT of autoPick's input here. Mismatches stay in the
-        // failover queue below — a wrong-titled file that plays still beats an
-        // error screen — and this keeps bingeGroup continuity off the off-by-one
-        // release chain (autoPick only ever sees the safe pool).
+        // Direct and prefetched episodes both arrive in readiness/quality order.
+        // Filtering preserves that order. Keep mismatches only as a last resort.
         let safe = usable.filter { !isMismatch($0) }
-        let pool = streamRepo.sortStreams(safe.isEmpty ? usable : safe, preferredQuality: settings.preferredQuality)
-        // Sticky release group (owner rule): a MANUAL pick in the stream picker
-        // pinned this show to that release group. Honor the pin within the best
-        // verified resolution so continuity never chooses a dead or lower-quality
-        // release over a working one. `pool` is best-first. No match (episode missing
-        // from the group, or its releases all failed) → fall through
-        // SILENTLY to the session-continuity autoPick and best-quality: quality
-        // beats loyalty for an episode the group can't serve, and the failover
-        // below keeps walking the sorted list either way.
+        let pool = safe.isEmpty ? usable : safe
         let stickyPick: StreamOption? = {
             guard isShow, let id = imdbId,
                   let group = settings.stickyReleaseGroup(imdbId: id) else { return nil }
-            let bestRank = pool.first?.startupReadiness?.rank ?? 1
-            return pool.first { $0.bingeGroup == group && $0.quality == pool.first?.quality
-                && ($0.startupReadiness?.rank ?? 1) == bestRank }
+            let match = streamRepo.pickRanked(pool, previousBingeGroup: group)
+            return match?.bingeGroup == group ? match : nil
         }()
-        guard let pick = stickyPick
-            ?? streamRepo.autoPick(pool, preferredQuality: settings.preferredQuality,
-                                   previousBingeGroup: lastBingeGroup)
-            ?? pool.first else {
+        guard let pick = stickyPick ?? streamRepo.pickRanked(pool, previousBingeGroup: lastBingeGroup) else {
             #if os(tvOS)
             if !hasBlockedReleases, !allResolvedStreams.isEmpty,
                allResolvedStreams.allSatisfy({ !TVVideoCompatibility.connectedDisplay.supports(title: $0.title) }) {

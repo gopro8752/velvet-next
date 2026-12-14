@@ -302,11 +302,25 @@ def main():
             assert servers[1].calls['BODY control-8@fixture.invalid'] > fallback_count
             assert_source_report(2)
 
+            # Measure a repeated request from a client with a stale URL. Time
+            # the entire loopback HTTP refusal, including Python overhead.
+            # Exclude warmup. Only the network call count is a test invariant.
+            skip_ms = []
+            for attempt in range(105):
+                start = time.perf_counter()
+                rejected('missing', 'viewer-c', 502, 'missing_articles')
+                if attempt >= 5:
+                    skip_ms.append((time.perf_counter() - start) * 1000)
+            skip_ms.sort()
+            assert missing_calls() == before, 'Known bad source was probed again'
+
         result = {'passed': True, 'network': 'loopback only',
                   'original_sha256': hashlib.sha256(original).hexdigest(),
                   'verified_ahead_seconds': ahead, 'transient_retry_succeeded': True,
                   'backup_provider_delivered_checked_article': True,
                   'dashboard': {'sources_rejected': 1, 'sources_skipped': 1, 'sessions_with_skips': 2},
+                  'known_failure_http_ms': {'samples': len(skip_ms), 'p50': round(skip_ms[49], 3),
+                                            'p95': round(skip_ms[94], 3)},
                   'repeat_missing_source_requests': 0, 'restart_missing_source_requests': 0}
         (out/'results.json').write_text(json.dumps(result, indent=2)+'\n')
         print(json.dumps(result, indent=2))

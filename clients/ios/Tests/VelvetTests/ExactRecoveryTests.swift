@@ -37,6 +37,10 @@ final class ExactRecoveryTests: XCTestCase {
         XCTAssertEqual(client.sortStreams([unknown, lower, missing, best], preferredQuality: "2160p").map(\.bingeGroup),
                        ["best", "lower", "unknown", "missing"])
         XCTAssertEqual(client.autoPick([unknown, lower, missing, best], preferredQuality: "2160p", previousBingeGroup: "unknown")?.url, best.url)
+        let peer = stream("peer", best.quality!, "ready")
+        XCTAssertEqual(client.pickRanked([missing, best, peer], previousBingeGroup: "peer")?.url, peer.url)
+        XCTAssertEqual(client.pickRanked([peer, best], previousBingeGroup: nil)?.url, peer.url)
+        XCTAssertNil(client.pickRanked([missing], previousBingeGroup: nil))
         XCTAssertNil(client.autoPick([missing], preferredQuality: "2160p", previousBingeGroup: "missing"))
         XCTAssertEqual(client.autoPick([best, lower], preferredQuality: "2160p", previousBingeGroup: "lower")?.url, best.url,
                        "Release continuity cannot lower the best verified resolution.")

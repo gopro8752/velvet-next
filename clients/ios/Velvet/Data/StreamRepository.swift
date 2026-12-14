@@ -42,6 +42,18 @@ protocol StreamRepository: Sendable {
 }
 
 extension StreamRepository {
+    /// Preserve the ranking and episode checks already applied by the player.
+    /// Continuity may only break a tie within the best ready resolution.
+    func pickRanked(_ ranked: [StreamOption], previousBingeGroup: String?) -> StreamOption? {
+        let usable = ranked.lazy.filter { $0.startupReadiness?.status != "unavailable" }
+        guard let best = usable.first else { return nil }
+        guard let group = previousBingeGroup,
+              !group.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return best }
+        return usable.first { $0.bingeGroup == group && $0.quality == best.quality
+            && ($0.startupReadiness?.rank ?? 1) == (best.startupReadiness?.rank ?? 1) } ?? best
+    }
+
+
     func refreshStartupReadiness(_ streams: [StreamOption], waitForReady: Bool) async -> [StreamOption] { streams }
     /// `probeStreams(sorted)` — the spec's `limit = 5` default.
     func probeStreams(_ streams: [StreamOption]) async -> [StreamOption] {
