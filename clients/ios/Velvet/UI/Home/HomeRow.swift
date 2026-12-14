@@ -1,209 +1,139 @@
 import SwiftUI
 
-/// One titled home row. Loading shows pulsing placeholder cards; loaded renders
-/// the style-appropriate cards from UI/Components/Cards.swift; failed (or loaded
-/// empty) collapses silently — header included. Card tap pushes Details via
-/// NavigationLink(value:); the context menu comes from the caller so each rail
-/// gets its exact Android action set.
-struct HomeRow<Menu: View>: View {
-    let title: String
-    let style: RowStyle
-    let state: RowState
-    @ViewBuilder let menu: (MediaItem) -> Menu
+enum HomeStyle {
+    static let pearl = Color(hex: 0xF1EEFF)
+    static let lilac = Color(hex: 0xBBACFF)
+    static func inset(_ width: CGFloat) -> CGFloat { width >= 600 ? 36 : 18 }
+}
 
-    var body: some View {
-        switch state {
-        case .loading:
-            section { HomeRowPlaceholder(style: style) }
-        case .loaded(let items) where !items.isEmpty:
-            section { cardsRow(items) }
-        default:
-            EmptyView()
-        }
-    }
+extension MediaItem {
+    // TMDB IDs are only unique within a single media type.
+    var homeKey: String { "\(type.rawValue):\(id)" }
+}
 
-    private func section<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            RowHeader(title: title)
-            content()
-        }
-        .padding(.top, 22)
-    }
-
-    private func cardsRow(_ items: [MediaItem]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: style == .top10 ? 16 : 12) {
-                ForEach(Array(items.enumerated()), id: \.offset) { pair in
-                    NavigationLink(value: pair.element) {
-                        card(for: pair.element, index: pair.offset)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { menu(pair.element) }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    @ViewBuilder
-    private func card(for item: MediaItem, index: Int) -> some View {
-        switch style {
-        case .poster:
-            PosterCard(item: item)
-        case .landscape:
-            LandscapeCard(item: item)
-        case .top10:
-            Top10Card(item: item, rank: item.rankInRow ?? (index + 1))
+enum HomeLens: String, CaseIterable, Identifiable {
+    case all = "All", movies = "Movies", series = "Series", saved = "My List"
+    var id: String { rawValue }
+    var type: MediaType? {
+        switch self {
+        case .movies: .movie
+        case .series: .show
+        default: nil
         }
     }
 }
 
-/// Continue Watching rail — tap resumes playback DIRECTLY (no Details detour),
-/// the context menu carries the full Android long-press action set.
-struct ContinueWatchingRow<Menu: View>: View {
-    let entries: [ContinueWatchingEntry]
-    let onResume: (PlayTarget) -> Void
-    @ViewBuilder let menu: (ContinueWatchingEntry) -> Menu
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            RowHeader(title: "Continue Watching")
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(entries) { entry in
-                        Button {
-                            onResume(entry.target)
-                        } label: {
-                            ContinueWatchingCard(
-                                item: entry.item,
-                                progressFraction: entry.progressFraction,
-                                progressLabel: entry.label
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { menu(entry) }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-        .padding(.top, 22)
-    }
+enum HomeDestination: Hashable {
+    case library
+    case watching(MediaType?)
+    case saved(MediaType?)
+    case category(String, MediaType?)
+    case collection(String, MediaType?)
 }
 
-/// Pulsing placeholder cards while a row loads: cardPlaceholder rounded rects
-/// (artwork + caption bars) breathing between 45% and 100% opacity. Mirrors the
-/// loaded geometry — Top 10 includes the rank gutter — so rows land in place.
-private struct HomeRowPlaceholder: View {
-    let style: RowStyle
-    @State private var pulse = false
+struct HomeLensPicker: View {
+    @Binding var selected: HomeLens
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: style == .top10 ? 16 : 12) {
-                ForEach(0..<6, id: \.self) { _ in
-                    placeholderCard
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .disabled(true)
-        .opacity(pulse ? 1.0 : 0.45)
-        .animation(.linear(duration: 0.75).repeatForever(autoreverses: true), value: pulse)
-        .onAppear { pulse = true }
-    }
-
-    private var cardWidth: CGFloat {
-        style == .landscape ? CardMetrics.landscapeWidth : CardMetrics.posterWidth
-    }
-
-    private var cardHeight: CGFloat {
-        style == .landscape ? CardMetrics.landscapeHeight : CardMetrics.posterHeight
-    }
-
-    private var placeholderCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .bottom, spacing: 1) {
-                if style == .top10 {
-                    // Stand-in for the big rank numeral beside the poster.
-                    RoundedRectangle(cornerRadius: CardMetrics.corner)
-                        .fill(VelvetColors.cardPlaceholder.opacity(0.5))
-                        .frame(width: 42, height: 64)
-                        .padding(.trailing, 1)
-                }
-                RoundedRectangle(cornerRadius: CardMetrics.corner)
-                    .fill(VelvetColors.cardPlaceholder)
-                    .frame(width: cardWidth, height: cardHeight)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(VelvetColors.cardPlaceholder.opacity(0.8))
-                    .frame(width: cardWidth * 0.7, height: 10)
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(VelvetColors.cardPlaceholder.opacity(0.8))
-                    .frame(width: cardWidth * 0.4, height: 9)
-            }
-            .padding(.top, 8)
-            .padding(.leading, style == .top10 ? 44 : 0)
-        }
-    }
-}
-
-/// Episode collections keep show identity for library actions and explicit
-/// episode identity for playback. Already-watched episodes remain browsable.
-struct HomeCategoryRow<Menu: View>: View {
-    let category: HomeCategory
-    let onPlay: (HomeCategoryItem) -> Void
-    let onPlayAll: () -> Void
-    let onShuffle: () -> Void
-    @ViewBuilder let menu: (HomeCategoryItem) -> Menu
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                RowHeader(title: category.title)
-            }
-            HStack(spacing: 10) {
-                Button(action: onPlayAll) { Label("Play all", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
-                Button(action: onShuffle) { Label("Shuffle", systemImage: "shuffle") }
-                    .buttonStyle(.bordered)
-            }
-            .font(VelvetFont.body(13, .semibold))
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(category.items) { entry in
-                        Button { onPlay(entry) } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    CardArtwork(url: entry.stillUrl ?? entry.backdropUrl ?? entry.posterUrl)
-                                        .frame(width: CardMetrics.landscapeWidth, height: CardMetrics.landscapeHeight)
-                                        .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
-                                    Image(systemName: "play.circle.fill")
-                                        .font(.system(size: 27))
-                                        .foregroundStyle(.white)
-                                        .shadow(radius: 3)
-                                        .padding(8)
-                                }
-                                CardCaption(item: entry.item, width: CardMetrics.landscapeWidth)
-                                if let label = entry.episodeLabel {
-                                    Text(label)
-                                        .font(VelvetFont.body(12))
-                                        .foregroundStyle(VelvetColors.textTertiary)
-                                        .lineLimit(2)
-                                        .frame(width: CardMetrics.landscapeWidth, alignment: .leading)
-                                }
+        HStack(spacing: 0) {
+            ForEach(HomeLens.allCases) { lens in
+                let active = lens == selected
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) { selected = lens }
+                } label: {
+                    Text(lens.rawValue)
+                        .font(VelvetFont.display(15, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(active ? VelvetColors.background : Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background {
+                            if active {
+                                Capsule().fill(HomeStyle.pearl).matchedGeometryEffect(id: "lens", in: selection)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Play \(entry.title)\(entry.episodeLabel.map { ", " + $0 } ?? "")")
-                        .contextMenu { menu(entry) }
-                    }
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? [.isSelected] : [])
+                .accessibilityIdentifier("home.filter." + lens.rawValue)
             }
         }
-        .padding(.top, 22)
+        .padding(3)
+        .frame(maxWidth: 390)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(.black.opacity(0.22), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.75))
+        .sensoryFeedback(.selection, trigger: selected)
+    }
+}
+
+/// Headers double as links into a full adaptive grid. Rail previews never
+/// determine which titles are available from the collection itself.
+struct HomeGrid<Content: View>: View {
+    let width: CGFloat
+    var landscape = false
+    @ViewBuilder let content: (CGFloat) -> Content
+    var body: some View {
+        let inset = HomeStyle.inset(width)
+        let space = max(0, width - 2 * inset)
+        let count = landscape ? max(space < 295 ? 1 : 2, Int((space + 12) / 220))
+                              : max(space < 280 ? 2 : 3, Int((space + 12) / 152))
+        let cell = max(0, (space - 12 * CGFloat(count - 1)) / CGFloat(count))
+        let columns = Array(repeating: GridItem(.fixed(cell), spacing: 12, alignment: .top), count: count)
+        LazyVGrid(columns: columns, spacing: 22) { content(cell) }
+            .padding(.horizontal, inset)
+    }
+}
+
+struct CategoryTile: View {
+    let entry: HomeCategoryItem
+    let width: CGFloat
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardArtwork(url: entry.stillUrl ?? entry.backdropUrl ?? entry.posterUrl)
+                .frame(width: width, height: width * 9 / 16).clipped()
+                .overlay(alignment: .bottomLeading) {
+                    Image(systemName: "play.circle.fill").font(.system(size: 25))
+                        .foregroundStyle(.white).shadow(radius: 4).padding(9)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 13))
+            CardCaption(item: entry.item, width: width)
+            if let episode = entry.episodeLabel {
+                Text(episode).font(VelvetFont.body(12)).lineLimit(2)
+                    .foregroundStyle(VelvetColors.textSecondary)
+                    .frame(width: width, alignment: .leading).padding(.top, 3)
+            }
+        }
+    }
+}
+
+struct HomeLibraryLink: View {
+    let title: String
+    let destination: HomeDestination
+    let artwork: URL?
+    let count: Int
+    var symbol: String = "rectangle.stack"
+    var body: some View {
+        NavigationLink(value: destination) {
+            HStack(spacing: 14) {
+                ZStack {
+                    VelvetColors.surfaceHighlight
+                    if let artwork { CardArtwork(url: artwork) }
+                    else { Image(systemName: symbol).foregroundStyle(HomeStyle.lilac) }
+                }
+                .frame(width: 78, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(title).font(VelvetFont.display(17, .medium)).lineLimit(2)
+                    .multilineTextAlignment(.leading).foregroundStyle(VelvetColors.textPrimary)
+                Spacer(minLength: 5)
+                Text("\(count)").font(VelvetFont.body(13)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(VelvetColors.textSecondary)
+            .frame(minHeight: 64)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

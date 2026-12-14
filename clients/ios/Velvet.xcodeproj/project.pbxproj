@@ -72,6 +72,7 @@
 		A641DE226AFD61530F851B30 /* DetailsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6DA49B15BB60FDD97EACED /* DetailsViewModel.swift */; };
 		A772B9C2CDDC2B5CCEC20D78 /* ReleaseGroupBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3743862E588280F86EFDBDDD /* ReleaseGroupBlocks.swift */; };
 		AE11EC6E29FC53618CE07CE0 /* FairPlayLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2F49ACD1042D2248586F6E /* FairPlayLiveTests.swift */; };
+		AF10B341720564350E1A4FF0 /* ArtworkFraming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DA8FA690846D96A011945F6 /* ArtworkFraming.swift */; };
 		B1BC1EE35F36284460937A97 /* HomeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05867BEF361CD72DBDFD8019 /* HomeViewModel.swift */; };
 		B3C2FAF4D5B9D3EECCE0E94C /* ExactRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6B1129FA11BE1C4FBDBB6C /* ExactRecoveryTests.swift */; };
 		BD77C232BDD8B4A1AE405724 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9682D1ECADED7EBEC63BCDDB /* SearchView.swift */; };
@@ -152,6 +153,7 @@
 		49E667A740D8B888D16DE803 /* DetailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailsView.swift; sourceTree = "<group>"; };
 		4A061A5759A006C5C87A9E10 /* PlaybackTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTelemetry.swift; sourceTree = "<group>"; };
 		4D1EE9C358980F0BC9966FB9 /* LiveGuidePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGuidePolicy.swift; sourceTree = "<group>"; };
+		4DA8FA690846D96A011945F6 /* ArtworkFraming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkFraming.swift; sourceTree = "<group>"; };
 		4E1851B3F517E7C0CBC9E940 /* LiveTVView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTVView.swift; sourceTree = "<group>"; };
 		4ECBBE562E9D1A02EA963B46 /* ProfileCategoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileCategoryTests.swift; sourceTree = "<group>"; };
 		4F1207C0069593C32CB51CCB /* LivePlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayerViewModel.swift; sourceTree = "<group>"; };
@@ -504,6 +506,7 @@
 			isa = PBXGroup;
 			children = (
 				A052A6CEF4B77FBB5DDC9392 /* AppContainer.swift */,
+				4DA8FA690846D96A011945F6 /* ArtworkFraming.swift */,
 				878E32C02B2C574E34829C98 /* Theme.swift */,
 			);
 			path = Core;
@@ -516,6 +519,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 5ACD018DFDAA3587C422D589 /* Build configuration list for PBXNativeTarget "Velvet" */;
 			buildPhases = (
+				C1EF0AA5DD7025ADEA6029F2 /* Build Velvet Core */,
 				6F44C4F8E0ACEB886A70AF56 /* Sources */,
 				9C853438DAAFF43F138B5D3E /* Resources */,
 				22C730645E6BB75AFCF3048C /* Frameworks */,
@@ -634,6 +638,29 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		C1EF0AA5DD7025ADEA6029F2 /* Build Velvet Core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Velvet Core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libvelvet_ffi.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../../backend/core/build-apple.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		6F44C4F8E0ACEB886A70AF56 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -641,6 +668,7 @@
 			files = (
 				996CB5DA2BEDBC00C1AAF792 /* AddProfileSheet.swift in Sources */,
 				9C55187B4952F31BBD4BA440 /* AppContainer.swift in Sources */,
+				AF10B341720564350E1A4FF0 /* ArtworkFraming.swift in Sources */,
 				9680851BB17F72CC7C2EB613 /* AudioCompatibility.swift in Sources */,
 				6EBAF9157BBA21E00F68C6FF /* Cards.swift in Sources */,
 				65CEE1BEFA5898299FF79E06 /* CompanionApi.swift in Sources */,
@@ -818,9 +846,11 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -disable-autolink-library -Xfrontend swiftWebKit";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/../../backend/core/ffi/include\"";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 			};
@@ -840,8 +870,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.10.2;
+				OTHER_LDFLAGS = "$(inherited) \"$(DERIVED_FILE_DIR)/libvelvet_ffi.a\"";
 				PRODUCT_BUNDLE_IDENTIFIER = tv.velvet.ios;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Compat/VelvetWebKit.h;
 				SWIFT_VERSION = 5.10;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -898,9 +930,11 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -disable-autolink-library -Xfrontend swiftWebKit";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/../../backend/core/ffi/include\"";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 			};
@@ -994,8 +1028,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.10.2;
+				OTHER_LDFLAGS = "$(inherited) \"$(DERIVED_FILE_DIR)/libvelvet_ffi.a\"";
 				PRODUCT_BUNDLE_IDENTIFIER = tv.velvet.ios;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Compat/VelvetWebKit.h;
 				SWIFT_VERSION = 5.10;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

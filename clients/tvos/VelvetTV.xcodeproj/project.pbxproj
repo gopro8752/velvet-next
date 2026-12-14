@@ -24,6 +24,7 @@
 		3464B4006DC5BD34A9244554 /* TVNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47A4213DAA048D16FAD3A73D /* TVNavigationShell.swift */; };
 		350785A1659EB53D7E6BAAE2 /* VLCKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 81A49DB0D2E95C11C5BAFB20 /* VLCKit-LICENSE.txt */; };
 		359544AD977F5F8E406F701B /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF30DF0B7B0E2296B8D7B04 /* SettingsStore.swift */; };
+		38F51259BC264512FD81E521 /* ArtworkFraming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA19374C93850744A2FD088 /* ArtworkFraming.swift */; };
 		448343CC9FAA1CFBC7ADDFEA /* AppContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D197791CB5A5C72C914AEF40 /* AppContainer.swift */; };
 		44F34C6287A93D1EA05D659C /* PlaybackRecoveryPlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6212150FA45B4865B85D44 /* PlaybackRecoveryPlayerTests.swift */; };
 		474D731CD0E4B46F1351A36E /* Outfit-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6AE00450CF918C56FCE0CE20 /* Outfit-OFL.txt */; };
@@ -161,6 +162,7 @@
 		78C856166B2A35224A93C4A0 /* CategoryQueueNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryQueueNavigationTests.swift; sourceTree = "<group>"; };
 		79812F9FA4C0786098062433 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7A2E187D34B70D835D3482A4 /* ExactRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExactRecoveryTests.swift; sourceTree = "<group>"; };
+		7AA19374C93850744A2FD088 /* ArtworkFraming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkFraming.swift; sourceTree = "<group>"; };
 		7AA96EAED92E13870779DE17 /* EpisodeNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeNavigation.swift; sourceTree = "<group>"; };
 		7C81917FF4E110BAD78B60CC /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
 		7C834901FBC1067C652F53DE /* TVProfilePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVProfilePickerView.swift; sourceTree = "<group>"; };
@@ -393,6 +395,7 @@
 			isa = PBXGroup;
 			children = (
 				D197791CB5A5C72C914AEF40 /* AppContainer.swift */,
+				7AA19374C93850744A2FD088 /* ArtworkFraming.swift */,
 				C25EA573A150406FAE6E6C5D /* Theme.swift */,
 			);
 			path = Core;
@@ -512,6 +515,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 36B9BC7E5744F91507656320 /* Build configuration list for PBXNativeTarget "VelvetTV" */;
 			buildPhases = (
+				2ABA146D6274C55FB12602B4 /* Build Velvet Core */,
 				66DB749E9F2BCD0045B4B022 /* Sources */,
 				0FE46485D2E1D3F2AC225538 /* Resources */,
 				C699E1EF879B2310167239A7 /* Frameworks */,
@@ -625,6 +629,29 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		2ABA146D6274C55FB12602B4 /* Build Velvet Core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Velvet Core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libvelvet_ffi.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../../backend/core/build-apple.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		3C5538E301870CAF0663A37D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -641,6 +668,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				448343CC9FAA1CFBC7ADDFEA /* AppContainer.swift in Sources */,
+				38F51259BC264512FD81E521 /* ArtworkFraming.swift in Sources */,
 				57F02A84CD1F5BF3A1F1203A /* AudioCompatibility.swift in Sources */,
 				A54266D6BDC033D0553B411D /* CompanionApi.swift in Sources */,
 				E73B3DFACB42292A74169613 /* DetailsViewModel.swift in Sources */,
@@ -786,12 +814,14 @@
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = x86_64;
 				INFOPLIST_FILE = VelvetTV/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = "$(inherited) \"$(DERIVED_FILE_DIR)/libvelvet_ffi.a\"";
 				PRODUCT_BUNDLE_IDENTIFIER = tv.velvet.tvos;
 				PRODUCT_MODULE_NAME = Velvet;
 				PROVISIONING_PROFILE_SPECIFIER = "$(VELVET_TV_PROFILE)";
@@ -825,12 +855,14 @@
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = x86_64;
 				INFOPLIST_FILE = VelvetTV/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = "$(inherited) \"$(DERIVED_FILE_DIR)/libvelvet_ffi.a\"";
 				PRODUCT_BUNDLE_IDENTIFIER = tv.velvet.tvos;
 				PRODUCT_MODULE_NAME = Velvet;
 				PROVISIONING_PROFILE_SPECIFIER = "$(VELVET_TV_PROFILE)";
@@ -899,6 +931,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = appletvos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/../../backend/core/ffi/include\"";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.10;
 				TVOS_DEPLOYMENT_TARGET = 17.4;
@@ -958,6 +991,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = appletvos;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/../../backend/core/ffi/include\"";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.10;
 				TVOS_DEPLOYMENT_TARGET = 17.4;

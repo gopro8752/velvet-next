@@ -73,6 +73,10 @@ final class TVServicesUITests: XCTestCase {
     func testCategoryCreationUsesSelectedProfileAndClosesOnSuccess() throws {
         app.launchArguments = ["-VelvetDeepLink", "velvet://tab/home"]
         app.launch()
+        // Leave the central lens before moving vertically to the header.
+        // Up on the lens browses titles.
+        try focus(app.buttons["home.heroDetails"])
+        try focus(app.buttons["home.collections"])
         try select(app.buttons["home.createCategory"])
         XCTAssertTrue(app.textFields["category.prompt"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.keyboards.count, 0, "Opening the composer must not start text entry automatically.")
@@ -80,6 +84,7 @@ final class TVServicesUITests: XCTestCase {
         try select(app.buttons["category.create"])
         XCTAssertTrue(app.buttons["home.createCategory"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Your Test Collection"].waitForExistence(timeout: 10))
+        try focus(app.buttons["home.heroDetails"])
         try select(app.buttons["Play all"].firstMatch)
         XCTAssertTrue(app.buttons["player.play"].waitForExistence(timeout: 20))
         remote.press(.menu)

@@ -1,3 +1,4 @@
+import VelvetCore
 import Foundation
 import Combine
 import UIKit
@@ -543,7 +544,7 @@ final class PlayerViewModel: ObservableObject {
                   currentEpisodeMeta?.covers(season: season, episode: episode) == true else { return nil }
         }
         if row.positionMs < Self.resumeMinMs { return nil }
-        if row.durationMs > 0 && row.positionMs >= row.durationMs * 95 / 100 { return nil }
+        if velvet_completed(row.positionMs, row.durationMs) { return nil }
         return PendingSeek(positionMs: row.positionMs, guardNearEnd: true)
     }
 
@@ -825,7 +826,7 @@ final class PlayerViewModel: ObservableObject {
         let dur = engine.durationMs
         guard dur > 0, engine.isPlayingNow else { return }
         pendingSeek = nil
-        if seek.guardNearEnd && seek.positionMs >= dur * 95 / 100 { return }
+        if seek.guardNearEnd && velvet_completed(seek.positionMs, dur) { return }
         engine.seek(toMs: max(seek.positionMs, 0), durationMs: dur)
         telemetry.seekDispatched()
         positionMs = max(seek.positionMs, 0)
@@ -1163,7 +1164,7 @@ final class PlayerViewModel: ObservableObject {
         telemetry.seekDispatched()
         // Seeking out of the credits zone: let the episode end "again" later,
         // and drop a stale EndChoice card.
-        if let dur, clamped < dur * 95 / 100 {
+        if let dur, !velvet_completed(clamped, dur) {
             endedHandled = false
             if case .endChoice = upNext { upNext = .hidden }
         }
@@ -1260,8 +1261,11 @@ final class PlayerViewModel: ObservableObject {
     }
 
     func sendToTv(_ receiver: TVHandoffReceiver) {
-        guard handoffInProgress, let client = handoffClient, !tornDown,
-              let stream = currentStream else { return }
+        guard handoffInProgress else { return }
+        guard let client = handoffClient, !tornDown, let stream = currentStream else {
+            cancelTvHandoff()
+            return
+        }
         // ENDED can advance episode identity before async resolution replaces
         // the old media. A picker opened for that old episode must not combine
         // its stream/position with the new episode's metadata.
@@ -1854,7 +1858,7 @@ final class PlayerViewModel: ObservableObject {
         guard queuePlayback == nil, !handoffProgressSuspended, !receivingTransfer else { return }
         guard details != nil else { return }
         guard positionMs >= 5_000 else { return }
-        if durationMs > 0 && positionMs >= durationMs * 95 / 100 {
+        if velvet_completed(positionMs, durationMs) {
             if target.type == .show {
                 // An episode swap can advance the live identity while this save
                 // was pending. Acting on the stale snapshot would mark the old
@@ -2141,6 +2145,9 @@ final class PlayerViewModel: ObservableObject {
             return
         }
         if endedHandled { return }
+        // A picker belongs to this episode. Invalidate it before loading a
+        // successor, even if the old player clears its current stream first.
+        if handoffInProgress { cancelTvHandoff() }
         endedHandled = true
         if let queuePlayback {
             if queueAutoAdvanceSuspended, let next = queuePlayback.next {

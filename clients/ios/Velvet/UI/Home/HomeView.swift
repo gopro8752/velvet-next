@@ -1,10 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Home — "what do I want to watch", instantly. Hero billboard (~62% screen
-/// height, rotating through the featured pool) over Continue Watching, My List,
-/// and the user-ordered TMDB discovery rows. A touch-first port of the Android
-/// ui/home/HomeScreen.kt.
+/// Profile-scoped spatial discovery with a searchable full library.
 struct HomeView: View {
     @EnvironmentObject private var container: AppContainer
     @EnvironmentObject private var settings: SettingsStore
@@ -28,6 +25,13 @@ struct HomeView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(for: MediaItem.self) { DetailsView(item: $0) }
+        .navigationDestination(for: HomeDestination.self) { route in
+            if let viewModel {
+                HomeContent(viewModel: viewModel, activeProfileId: activeProfileId, route: route)
+                    .id(activeProfileId)
+            }
+        }
         .task {
             if viewModel == nil {
                 viewModel = HomeViewModel(
@@ -69,14 +73,14 @@ private struct HomeContent: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var profiles: ProfileStore
 
-    private let activeProfileId: String
+    private let route: HomeDestination?
 
     @Query private var progressRows: [WatchProgress]
     @Query private var myListRows: [MyListItem]
 
-    init(viewModel: HomeViewModel, activeProfileId: String) {
+    init(viewModel: HomeViewModel, activeProfileId: String, route: HomeDestination? = nil) {
         self.viewModel = viewModel
-        self.activeProfileId = activeProfileId
+        self.route = route
         // Profile-scoped, freshest first — only the active profile's rows.
         _progressRows = Query(
             filter: #Predicate<WatchProgress> { $0.profileId == activeProfileId },
@@ -88,7 +92,10 @@ private struct HomeContent: View {
 
     @State private var playTarget: PlayTarget?
     @State private var detailsItem: MediaItem?
-    @State private var scrollOffset: CGFloat = 0
+    @State private var lens: HomeLens = .all
+    @State private var query = ""
+    @State private var removing: HomeCategory?
+    @Environment(\.dismiss) private var dismiss
     @State private var categoryPrompt = ""
     @State private var showCategoryComposer = false
     @State private var playbackQueue: HomeCategory?
@@ -97,99 +104,71 @@ private struct HomeContent: View {
     @State private var queueLoadTask: Task<Void, Never>?
     @EnvironmentObject private var container: AppContainer
 
-    private static let scrollSpace = "homeScroll"
-    /// The wordmark fades out across the first 160pt of scroll (Android parity).
-    private static let wordmarkFadeDistance: CGFloat = 160
-
-    // MARK: Derived local rails
-
-    private var continueWatching: [ContinueWatchingEntry] {
-        progressRows.compactMap { ContinueWatchingEntry(progress: $0) }
+    private var watching: [ContinueWatchingEntry] {
+        progressRows.compactMap(ContinueWatchingEntry.init)
     }
 
-    private var myListItems: [MediaItem] {
-        myListRows.compactMap { HomeViewModel.mediaItem(from: $0) }
-    }
+    private var saved: [MediaItem] { myListRows.compactMap(HomeViewModel.mediaItem) }
 
-    /// Live membership for the hero button label — @Query keeps it current the
-    /// instant the user toggles, unlike a one-shot store lookup.
-    private var heroInMyList: Bool {
-        guard let hero = viewModel.hero else { return false }
-        return myListRows.contains {
-            $0.mediaId == hero.id && $0.typeKey == hero.type.rawValue
+    private var loading: Bool {
+        viewModel.tmdbRows.contains { spec in
+            if case .loading = viewModel.rowStates[spec.id] { return true }
+            return false
         }
     }
 
-    /// Home has literally nothing to show: every TMDB row failed and the local
-    /// rails are empty. Friendly retry state instead of a silent blank page.
-    private var showUnavailable: Bool {
-        viewModel.allRowsFailed && progressRows.isEmpty && myListRows.isEmpty
-            && viewModel.generatedCategories.isEmpty
+    private func titles(_ id: String, matching type: MediaType? = nil) -> [MediaItem] {
+        guard case .loaded(let items) = viewModel.rowStates[id] else { return [] }
+        guard let type else { return items }
+        return items.filter { $0.type == type }
     }
 
-    private var wordmarkOpacity: Double {
-        Double(max(0, min(1, 1 + scrollOffset / Self.wordmarkFadeDistance)))
-    }
-
-    // MARK: Body
-
-    var body: some View {
-        GeometryReader { proxy in
-            let screenHeight = proxy.size.height
-                + proxy.safeAreaInsets.top
-                + proxy.safeAreaInsets.bottom
-            let wideLayout = proxy.size.width >= 600
-            // Tablet artwork follows the window's width so portrait browsing
-            // still leaves room for the rails below the billboard.
-            let heroHeight = wideLayout
-                ? min(580, max(380, proxy.size.width * 9 / 16), screenHeight * 0.7)
-                : screenHeight * 0.62
-            ZStack(alignment: .topLeading) {
-                if showUnavailable {
-                    HomeUnavailableView { viewModel.retryFailedRows() }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HeroBillboard(
-                                hero: viewModel.hero,
-                                inMyList: heroInMyList,
-                                height: heroHeight,
-                                wideLayout: wideLayout,
-                                onPlay: {
-                                    if let hero = viewModel.hero {
-                                        playTarget = viewModel.playTarget(for: hero)
-                                    }
-                                },
-                                onToggleMyList: {
-                                    if let hero = viewModel.hero {
-                                        viewModel.toggleMyList(hero)
-                                    }
-                                }
-                            )
-                            rows
-                        }
-                        .padding(.bottom, 24)
-                        .background(
-                            GeometryReader { g in
-                                Color.clear.preference(
-                                    key: HomeScrollOffsetKey.self,
-                                    value: g.frame(in: .named(Self.scrollSpace)).minY
-                                )
-                            }
-                        )
-                    }
-                    .coordinateSpace(name: Self.scrollSpace)
-                    .onPreferenceChange(HomeScrollOffsetKey.self) { scrollOffset = $0 }
-                    .refreshable { await viewModel.refresh() }
-                    .ignoresSafeArea(edges: .top)
+    /// Offer immediate resume, then a mix of collections. An in-progress
+    /// episode always wins deduplication over the series in My List.
+    private var sky: [OrbitPick] {
+        let resumes = watching
+        let library = saved
+        let resumed = Dictionary(resumes.map { ($0.item.homeKey, $0) }, uniquingKeysWith: { first, _ in first })
+        var output: [OrbitPick] = []
+        var seen = Set<String>()
+        func add(_ item: MediaItem, _ context: String, _ route: HomeDestination) {
+            guard (lens.type == nil || item.type == lens.type), seen.insert(item.homeKey).inserted else { return }
+            output.append(OrbitPick(item: item, resume: resumed[item.homeKey], context: context, route: route))
+        }
+        if lens == .saved {
+            library.forEach { add($0, "My List", .saved(nil)) }
+        } else {
+            resumes.prefix(3).forEach { add($0.item, "Continue Watching", .watching(lens.type)) }
+            let rows = viewModel.tmdbRows.compactMap { spec -> (RowSpec,[MediaItem])? in
+                guard spec.id != "in_theaters", spec.id != "coming_soon" else { return nil }
+                let items = titles(spec.id, matching: lens.type)
+                return items.isEmpty ? nil : (spec,items)
+            }
+            // Deal one title per collection at a time. No giant first shelf.
+            for pass in 0..<4 {
+                if pass == 1 {
+                    resumes.dropFirst(3).forEach { add($0.item, "Continue Watching", .watching(lens.type)) }
+                    library.prefix(5).forEach { add($0, "My List", .saved(lens.type)) }
                 }
-                wordmark
+                for (spec, items) in rows where items.indices.contains(pass) && output.count < 64 {
+                    add(items[pass], spec.title, .collection(spec.id, lens.type))
+                }
             }
         }
-        .navigationDestination(for: MediaItem.self) { item in
-            DetailsView(item: item)
+        return output
+    }
+
+    var body: some View {
+        GeometryReader { window in
+            if let route {
+                destination(route, width: window.size.width)
+                    .toolbar(.visible, for: .navigationBar)
+                    .navigationBarTitleDisplayMode(.inline)
+            } else {
+                feed(width: window.size.width, height: window.size.height)
+            }
         }
+        .background(VelvetColors.background.ignoresSafeArea())
         .navigationDestination(item: $detailsItem) { item in
             DetailsView(item: item)
         }
@@ -219,104 +198,327 @@ private struct HomeContent: View {
         .alert("Couldn't start this category", isPresented: Binding(
             get: { queueError != nil }, set: { if !$0 { queueError = nil } }
         )) { Button("OK") { queueError = nil } } message: { Text(queueError ?? "") }
+        .confirmationDialog("Remove this category?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { category in
+            Button("Remove category", role: .destructive) {
+                viewModel.removeCategory(category.id)
+                if case .category(let id, _) = route, id == category.id { dismiss() }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onDisappear {
+            queueLoadTask?.cancel()
+            queueLoadTask = nil
+            queueLoading = false
+        }
         .playerPresenter(item: $playTarget, queue: $playbackQueue)
     }
 
-    /// Top bar — profile avatar (re-opens the picker on tap) + "VELVET" wordmark,
-    /// fading together as you scroll. Only the avatar takes hits.
-    private var wordmark: some View {
-        HStack(spacing: 10) {
-            Button {
-                // Re-open "Who's watching?" on demand (spec §38) — forces the
-                // picker even with a single profile, unlike the launch gate.
-                settings.profilePickerRequested = true
-            } label: {
-                ProfileAvatar(profile: profiles.activeProfile, diameter: 30)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Switch profile")
+    // MARK: Home
 
-            Text("VELVET")
-                .font(VelvetFont.display(18, .bold))
-                .tracking(5)
-                .foregroundStyle(VelvetColors.textPrimary)
-                .allowsHitTesting(false)
+    @State private var showLibrary = false
+
+    private func feed(width: CGFloat, height: CGFloat) -> some View {
+        let items = sky
+        return ZStack(alignment: .top) {
+            if !items.isEmpty {
+                VelvetSky(picks: items, list: Set(saved.map(\.homeKey)), play: { pick in
+                    playbackQueue = nil
+                    playTarget = pick.resume?.target ?? viewModel.playTarget(for: pick.item)
+                }, save: viewModel.toggleMyList, details: { detailsItem = $0 }, browse: {
+                    showLibrary = true
+                }, refresh: { await viewModel.refresh() }, menu: { pick in
+                    if let entry = pick.resume { continueWatchingMenu(for: entry) }
+                    else { standardMenu(for: pick.item) }
+                })
+                .id(lens)
+            } else {
+                VStack {
+                    Spacer()
+                    if lens == .saved { emptyList }
+                    else if loading { ProgressView().tint(HomeStyle.lilac).scaleEffect(1.25) }
+                    else {
+                        ContentUnavailableView {
+                            Label(viewModel.allRowsFailed ? "Catalog unavailable" : "No picks here yet", systemImage: "sparkles")
+                        } description: {
+                            Text(viewModel.allRowsFailed ? "Check your server connection or try again." : "Explore a collection or switch filters.")
+                        } actions: {
+                            Button("Retry") { Task { await viewModel.refresh() } }.buttonStyle(.bordered)
+                        }
+                    }
+                    Spacer()
+                }.padding(.top, 92)
+            }
+            header(width: width).padding(.horizontal, HomeStyle.inset(width)).padding(.top, 4)
         }
-        .padding(.leading, 16)
-        .padding(.top, 8)
-        .opacity(wordmarkOpacity)
+        .frame(width: width, height: height)
+        .navigationDestination(isPresented: $showLibrary) {
+            HomeContent(viewModel: viewModel, activeProfileId: settings.activeProfileId ?? ProfileStore.defaultId, route: .library)
+        }
     }
 
-    // MARK: Rows
+    private func header(width: CGFloat) -> some View {
+        let singleLine = width >= 740
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("VELVET")
+                    .font(VelvetFont.display(width >= 600 ? 22 : 18, .bold)).tracking(4.5)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.4), radius: 6)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                if singleLine {
+                    HomeLensPicker(selected: $lens)
+                    Spacer(minLength: 0)
+                }
+                NavigationLink(value: HomeDestination.library) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.grid.2x2")
+                        if width >= 365 { Text("Library").font(VelvetFont.display(15, .semibold)) }
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 13).frame(height: 38)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.7))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Browse collections")
+                .accessibilityIdentifier("home.library")
+                Button(action: createCategory) {
+                    HomeGlassIcon(symbol: "plus", size: 38)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Make a category")
+                .accessibilityIdentifier("home.create")
+                Button { settings.profilePickerRequested = true } label: {
+                    ProfileAvatar(profile: profiles.activeProfile, diameter: 36)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Switch profile")
+            }
+            .buttonStyle(.plain).foregroundStyle(.white)
+            if !singleLine { HomeLensPicker(selected: $lens).frame(maxWidth: .infinity, alignment: width >= 600 ? .leading : .center) }
+        }
+    }
+
+    private func poster(_ item: MediaItem, width: CGFloat, saved: Bool) -> some View {
+        NavigationLink(value: item) { PosterCard(item: item, width: width) }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if saved { myListMenu(for: item) }
+                else { standardMenu(for: item) }
+            }
+    }
+
+    private func resumeButton(_ entry: ContinueWatchingEntry, width: CGFloat) -> some View {
+        Button { playTarget = entry.target } label: {
+            ContinueWatchingCard(item: entry.item, progressFraction: entry.progressFraction,
+                                  progressLabel: entry.label, width: width)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Resume \(entry.item.title), \(entry.label)")
+        .contextMenu { continueWatchingMenu(for: entry) }
+    }
+
+    // MARK: Collection pages
 
     @ViewBuilder
-    private var rows: some View {
-        if !continueWatching.isEmpty {
-            ContinueWatchingRow(
-                entries: continueWatching,
-                onResume: { playTarget = $0 }
-            ) { entry in
-                continueWatchingMenu(for: entry)
-            }
-        }
-        if !myListItems.isEmpty {
-            HomeRow(title: "My List", style: .poster, state: .loaded(myListItems)) { item in
-                myListMenu(for: item)
-            }
-        }
-        ForEach(viewModel.generatedCategories) { category in
-            categoryRow(category, removable: true)
-        }
-        Button {
-            viewModel.categoryError = nil
-            showCategoryComposer = true
-        } label: {
-            Label("Make a category", systemImage: "sparkles")
-                .font(VelvetFont.body(14, .semibold))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(VelvetColors.cardPlaceholder, in: Capsule())
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 22)
-        ForEach(viewModel.tmdbRows) { spec in
-            HomeRow(
-                title: spec.title,
-                style: spec.style,
-                state: viewModel.rowStates[spec.id] ?? .loading
-            ) { item in
-                standardMenu(for: item)
+    private func destination(_ page: HomeDestination, width: CGFloat) -> some View {
+        switch page {
+        case .library:
+            directory(width: width)
+        case .watching(let type):
+            let entries = watching.filter { type == nil || $0.item.type == type }
+            ScrollView {
+                if entries.isEmpty {
+                    ContentUnavailableView("Nothing in progress", systemImage: "play.rectangle")
+                } else {
+                    HomeGrid(width: width, landscape: true) { cell in
+                        ForEach(entries) { resumeButton($0, width: cell) }
+                    }.padding(.vertical, 18)
+                }
+            }.navigationTitle("Continue Watching")
+        case .saved(let type):
+            let list = saved.filter { type == nil || $0.type == type }
+            ScrollView {
+                if list.isEmpty { emptyList }
+                else { savedGrid(list, width: width).padding(.vertical, 18) }
+            }.navigationTitle("My List")
+        case .collection(let id, let type):
+            let items = titles(id, matching: type)
+            ScrollView {
+                if items.isEmpty {
+                    ContentUnavailableView("No titles here yet", systemImage: "film.stack")
+                } else {
+                    HomeGrid(width: width) { cell in
+                        ForEach(items, id: \.homeKey) { poster($0, width: cell, saved: false) }
+                    }.padding(.vertical, 18)
+                }
+            }.navigationTitle(viewModel.tmdbRows.first { $0.id == id }?.title ?? "Collection")
+        case .category(let id, let type):
+            if let original = viewModel.generatedCategories.first(where: { $0.id == id }),
+               let category = filteredCategory(original, type: type) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(category.title)
+                            .font(VelvetFont.display(28, .semibold))
+                            .padding(.horizontal, HomeStyle.inset(width))
+                        queueActions(category).padding(.horizontal, HomeStyle.inset(width))
+                        HomeGrid(width: width, landscape: true) { cell in
+                            ForEach(category.items) { categoryButton($0, in: category, width: cell) }
+                        }
+                    }.padding(.vertical, 18)
+                }.navigationTitle("My Categories")
+            } else {
+                ContentUnavailableView("Category removed", systemImage: "rectangle.stack")
             }
         }
     }
 
-    private func categoryRow(_ category: HomeCategory, removable: Bool = false) -> some View {
-        HomeCategoryRow(category: category, onPlay: { entry in
-            guard viewModel.canPlayCategory(category) else { return }
-            playbackQueue = nil
-            playTarget = categoryTarget(entry)
-        }, onPlayAll: {
-            startCategory(category, shuffle: false)
-        }, onShuffle: {
-            startCategory(category, shuffle: true)
-        }) { entry in
-            Button {
-                guard viewModel.canPlayCategory(category) else { return }
-                playTarget = categoryTarget(entry)
-            } label: { Label("Play", systemImage: "play.fill") }
-            Button { detailsItem = entry.item } label: {
-                Label(entry.type == .show ? "Go to show" : "Go to movie", systemImage: "info.circle")
-            }
-            Button { viewModel.toggleMyList(entry.item) } label: {
-                Label(viewModel.isInMyList(entry.item) ? "Remove from My List" : "Add to My List",
-                      systemImage: "plus")
-            }
-            if removable {
-                Button(role: .destructive) { viewModel.removeCategory(category.id) } label: {
-                    Label("Remove category", systemImage: "trash")
+    private func savedGrid(_ items: [MediaItem], width: CGFloat) -> some View {
+        HomeGrid(width: width) { cell in
+            ForEach(items, id: \.homeKey) { poster($0, width: cell, saved: true) }
+        }
+    }
+
+    private var emptyList: some View {
+        ContentUnavailableView("Your list is empty", systemImage: "bookmark",
+                               description: Text("Tap the bookmark on a title to save it here."))
+    }
+
+    private func directory(width: CGFloat) -> some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let collections = viewModel.tmdbRows.filter {
+            (term.isEmpty || $0.title.localizedCaseInsensitiveContains(term)) && !titles($0.id).isEmpty
+        }
+        let personal = viewModel.generatedCategories.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if term.isEmpty {
+                    libraryGroup("Library", width: width) {
+                        let entries = watching
+                        let list = saved
+                        HomeLibraryLink(title: "Continue Watching", destination: .watching(nil),
+                                        artwork: entries.first?.item.backdropUrl, count: entries.count, symbol: "play.fill")
+                        HomeLibraryLink(title: "My List", destination: .saved(nil),
+                                        artwork: list.first?.backdropUrl, count: list.count, symbol: "bookmark")
+                    }
+                    Button(action: createCategory) {
+                        Label("Make a category", systemImage: "plus")
+                            .font(VelvetFont.display(16)).foregroundStyle(HomeStyle.lilac)
+                            .frame(minHeight: 44)
+                    }.padding(.horizontal, HomeStyle.inset(width))
+                }
+                if !personal.isEmpty { personalDirectory(width: width, categories: personal) }
+                if !collections.isEmpty {
+                    libraryGroup("Discover", width: width) {
+                        ForEach(collections) { spec in
+                            let items = titles(spec.id)
+                            HomeLibraryLink(title: spec.title, destination: .collection(spec.id, nil),
+                                            artwork: items.first?.backdropUrl ?? items.first?.posterUrl, count: items.count)
+                        }
+                    }
+                }
+                if loading { ProgressView().frame(maxWidth: .infinity) }
+                else if !term.isEmpty && collections.isEmpty && personal.isEmpty {
+                    ContentUnavailableView.search(text: term)
                 }
             }
+            .padding(.vertical, 20)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Browse collections")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a collection")
+        .refreshable { await viewModel.refresh() }
+    }
+
+    private func libraryGroup<Items: View>(_ title: String, width: CGFloat, @ViewBuilder items: () -> Items) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(VelvetFont.display(21))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(320, max(0, width - 76))), spacing: 36)],
+                      spacing: 4, content: items)
+        }
+        .padding(.horizontal, HomeStyle.inset(width))
+    }
+
+    private func personalDirectory(width: CGFloat, categories: [HomeCategory]? = nil) -> some View {
+        libraryGroup("My Categories", width: width) {
+            ForEach(categories ?? viewModel.generatedCategories) { category in
+                let first = category.items.first
+                HomeLibraryLink(title: category.title, destination: .category(category.id, nil),
+                                artwork: first?.stillUrl ?? first?.backdropUrl ?? first?.posterUrl, count: category.items.count)
+                    .contextMenu {
+                        Button("Play all", systemImage: "play.fill") { startCategory(category, shuffle: false) }
+                        Button("Shuffle", systemImage: "shuffle") { startCategory(category, shuffle: true) }
+                        removeButton(category)
+                    }
+            }
+        }
+    }
+
+    // MARK: Personal categories
+
+    private func createCategory() {
+        viewModel.categoryError = nil
+        showCategoryComposer = true
+    }
+
+    /// Pass exactly the visible entries to both Play all and Shuffle. The
+    /// library always exposes the full category regardless of the Home lens.
+    private func filteredCategory(_ category: HomeCategory, type: MediaType?) -> HomeCategory? {
+        guard let type else { return category }
+        var filtered = category
+        filtered.items = category.items.filter { $0.type == type }
+        return filtered.items.isEmpty ? nil : filtered
+    }
+
+    private func queueActions(_ category: HomeCategory) -> some View {
+        HStack(spacing: 12) {
+            Button { startCategory(category, shuffle: false) } label: {
+                Label("Play all", systemImage: "play.fill")
+                    .foregroundStyle(VelvetColors.background)
+                    .padding(.horizontal, 16).frame(height: 42)
+                    .background(HomeStyle.pearl, in: Capsule())
+            }
+            Button { startCategory(category, shuffle: true) } label: {
+                Label("Shuffle", systemImage: "shuffle")
+                    .padding(.horizontal, 16).frame(height: 42)
+                    .background(VelvetColors.surfaceElevated, in: Capsule())
+            }
+            Spacer(minLength: 0)
+            Menu { removeButton(category) } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .accessibilityLabel("Category options")
+        }
+        .font(VelvetFont.display(15)).lineLimit(1).minimumScaleFactor(0.8)
+        .buttonStyle(.plain)
+    }
+
+    private func removeButton(_ category: HomeCategory) -> some View {
+        Button("Remove category", systemImage: "trash", role: .destructive) { removing = category }
+    }
+
+    private func categoryButton(_ entry: HomeCategoryItem, in category: HomeCategory, width: CGFloat) -> some View {
+        Button { play(entry, in: category) } label: { CategoryTile(entry: entry, width: width) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(entry.title)\(entry.episodeLabel.map { ", " + $0 } ?? "")")
+            .contextMenu {
+                Button("Play", systemImage: "play.fill") { play(entry, in: category) }
+                Button(entry.type == .show ? "Go to show" : "Go to movie", systemImage: "info.circle") {
+                    detailsItem = entry.item
+                }
+                myListToggleButton(for: entry.item)
+                removeButton(category)
+            }
+    }
+
+    private func play(_ entry: HomeCategoryItem, in category: HomeCategory) {
+        guard viewModel.canPlayCategory(category) else { return }
+        playbackQueue = nil
+        playTarget = categoryTarget(entry)
     }
 
     private func startCategory(_ category: HomeCategory, shuffle: Bool) {
@@ -329,8 +531,11 @@ private struct HomeContent: View {
             }
             do {
                 let queue = try await container.companion.categoryQueue(category, shuffle: shuffle)
-                guard !Task.isCancelled, settings.activeProfileId == profile,
-                      let first = queue.items.first else { return }
+                guard !Task.isCancelled, settings.activeProfileId == profile else { return }
+                guard let first = queue.items.first else {
+                    queueError = "There are no playable titles in this category."
+                    return
+                }
                 playbackQueue = queue
                 playTarget = first.target
             } catch {
@@ -377,6 +582,7 @@ private struct HomeContent: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showCategoryComposer = false } } }
             .onChange(of: viewModel.isGeneratingCategory) { wasGenerating, isGenerating in
                 if wasGenerating && !isGenerating && viewModel.categoryError == nil {
+                    if route == nil { lens = .all }
                     categoryPrompt = ""
                     showCategoryComposer = false
                 }
@@ -478,46 +684,5 @@ private struct HomeContent: View {
                 Label("Add to My List", systemImage: "plus")
             }
         }
-    }
-}
-
-/// Full-screen friendly failure state: every TMDB row failed and there is no
-/// local data to fall back on (rule 3: never dead-end).
-private struct HomeUnavailableView: View {
-    let onRetry: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("Can't reach TMDB right now")
-                .font(VelvetFont.display(21, .semibold))
-                .foregroundStyle(VelvetColors.textPrimary)
-            Text("Check your connection, then try again.")
-                .font(VelvetFont.body(14))
-                .foregroundStyle(VelvetColors.textSecondary)
-                .padding(.top, 8)
-            Button(action: onRetry) {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Retry")
-                        .font(VelvetFont.display(15, .semibold))
-                }
-                .foregroundStyle(VelvetColors.textPrimary)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 11)
-                .background(Capsule().fill(VelvetColors.accentDeep))
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 22)
-        }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 32)
-    }
-}
-
-private struct HomeScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
     }
 }

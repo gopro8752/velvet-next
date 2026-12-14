@@ -159,10 +159,56 @@ final class NativeLayoutUITests: XCTestCase {
         capture("iPhone after player dismissal — portrait")
     }
 
-    private func launch(_ deepLink: String) {
+    func testHomeFiltersAndLibraryRemainReachableWithoutServer() throws {
+        launch("velvet://tab/home")
+        let profile = app.buttons["Switch profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        for title in ["Movies", "Series", "My List", "All"] {
+            let filter = app.buttons["home.filter." + title]
+            assertWithinWindow(filter)
+            filter.tap()
+            XCTAssertTrue(filter.isSelected)
+        }
+        app.buttons["home.library"].tap()
+        let create = app.buttons["Make a category"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        assertWithinWindow(profile)
+    }
+
+    func testOrbitMovesFocusWithoutPlayback() async throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18886/health"))
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              String(decoding: data, as: UTF8.self).contains("velvet-tvos-ui") else {
+            throw XCTSkip("Run clients/tvos/scripts/ui-fixture.py for the local sample catalog.")
+        }
+        launch("velvet://tab/home", backend: "http://127.0.0.1:18886")
+        let center = app.buttons["home.center"]
+        let neighbor = app.buttons["home.neighbor.1"]
+        XCTAssertTrue(neighbor.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["home.play"].isHittable)
+        let next = neighbor.label.replacingOccurrences(of: "Select ", with: "")
+        neighbor.tap()
+        XCTAssertTrue(center.wait(for: \.label, toEqual: "Play " + next, timeout: 5))
+        let more = app.buttons["home.related"]
+        more.tap()
+        XCTAssertTrue(more.isSelected)
+        XCTAssertTrue(center.isHittable)
+        app.buttons["home.filter.My List"].tap()
+        XCTAssertTrue(app.staticTexts["Your list is empty"].waitForExistence(timeout: 4))
+        app.buttons["home.filter.All"].tap()
+        XCTAssertTrue(center.waitForExistence(timeout: 4))
+    }
+
+    private func launch(_ deepLink: String, backend: String = "http://127.0.0.1:1") {
         app.launchArguments = [
             "-VelvetDeepLink", deepLink,
-            "-sync_url", "http://127.0.0.1:1",
+            "-sync_url", backend,
             "-sync_enabled", "NO",
             "-sync_token", "",
             // SettingsStore expects Data here; an empty argument-domain string

@@ -1,28 +1,18 @@
 package tv.velvet.ui.home
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Row
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -36,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -47,16 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -64,36 +47,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.tv.material3.Border
 import androidx.tv.material3.Button
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import tv.velvet.VelvetApp
 import tv.velvet.data.categories.Category
 import tv.velvet.data.categories.CategoryItem
-import tv.velvet.data.local.ProfileEntity
 import tv.velvet.data.model.MediaItem
+import tv.velvet.data.model.MediaDetails
 import tv.velvet.data.model.MediaType
 import tv.velvet.data.model.PlayTarget
-import tv.velvet.data.model.RowStyle
 import tv.velvet.ui.components.MediaAction
 import tv.velvet.ui.components.MediaActionsSheet
-import tv.velvet.ui.components.VerticalPivotLocal
 import tv.velvet.ui.components.velvetButtonColors
-import tv.velvet.ui.profile.ProfileAvatar
-import tv.velvet.ui.navigation.LocalDockContentInset
 import tv.velvet.ui.theme.VelvetColors
-import tv.velvet.ui.theme.VelvetFonts
 
-/**
- * Home — immersive hero billboard over a full-screen LazyColumn of rows:
- * Continue Watching, My List, then the user-ordered TMDB rows, each loading
- * independently (shimmer while loading, silent collapse when failed/empty).
- */
+/** The title sky and the collection map share a stable D-pad target. */
 @Composable
 fun HomeScreen(
     onItemClick: (MediaItem) -> Unit,
@@ -136,7 +106,7 @@ fun HomeScreen(
         }
     }
     val hero by vm.hero.collectAsStateWithLifecycle()
-    val heroInMyList by vm.heroInMyList.collectAsStateWithLifecycle()
+    val seed by vm.recommendationSeed.collectAsStateWithLifecycle()
     val continueWatching by vm.continueWatching.collectAsStateWithLifecycle()
     val myList by vm.myList.collectAsStateWithLifecycle()
     val tmdbRows by vm.tmdbRows.collectAsStateWithLifecycle()
@@ -164,130 +134,185 @@ fun HomeScreen(
         }
     }
 
-    val listState = rememberLazyListState()
-    val heroFadePx = with(LocalDensity.current) { 160.dp.toPx() }
-    val scrolledPastHero by remember(listState, heroFadePx) {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 ||
-                listState.firstVisibleItemScrollOffset > heroFadePx
+    var lens by rememberSaveable(categoryProfileId) { mutableStateOf(HomeLens.ALL) }
+    var groupId by rememberSaveable(categoryProfileId) { mutableStateOf<String?>(null) }
+    var cardKey by rememberSaveable(categoryProfileId) { mutableStateOf<String?>(null) }
+    var mapId by rememberSaveable(categoryProfileId) { mutableStateOf<String?>(null) }
+    var picking by remember(categoryProfileId) { mutableStateOf(false) }
+    var extra by remember(categoryProfileId) { mutableStateOf<HomeCollection?>(null) }
+    val catalog = remember(continueWatching, myList, generatedCategories, tmdbRows, rowStates, seed) {
+        homeCollections(HomeLens.ALL, continueWatching, myList, generatedCategories, tmdbRows, rowStates, seed)
+    }
+    val all = remember(catalog, extra) { (catalog + listOfNotNull(extra)).distinctBy { it.id } }
+    val groups = remember(lens, all, seed) {
+        if (lens == HomeLens.ALL) all
+        else homeCollections(lens, continueWatching, myList, generatedCategories, tmdbRows, rowStates, seed)
+    }
+    val titles = remember(groups) { groups.flatMap { group -> group.cards.map { OrbitNode(group, it) } } }
+    val atlas = remember(all) { all.map { OrbitNode(it) } }
+    val nodes = if (picking) atlas else titles
+    val index = remember(nodes, picking, mapId, groupId, cardKey) {
+        val selected = if (picking) mapId else groupId
+        nodes.indexOfFirst { it.group.id == selected && (picking || cardKey == null || it.card?.key == cardKey) }
+            .takeIf { it >= 0 } ?: nodes.indexOfFirst { it.group.id == selected }.coerceAtLeast(0)
+    }
+    val node = nodes.getOrNull(index)
+    val group = node?.group
+    val current = node?.card
+    // Always bind actions to the current card. Enrichment and artwork can arrive later.
+    val item = current?.item?.let { base ->
+        hero?.takeIf { it.id == base.id && it.type == base.type }?.let { enriched ->
+            if (base.backdropUrl == null || base.backdropUrl == enriched.backdropUrl) enriched
+            else enriched.copy(backdropUrl = base.backdropUrl)
+        } ?: base
+    }
+    val saved = remember(myList, item?.id, item?.type) {
+        item != null && myList.any { it.id == item.id && it.type == item.type }
+    }
+    val related = remember(item, catalog, continueWatching, myList) {
+        if (item == null || group?.category != null) null else
+            relatedShelf(MediaDetails(item), catalog.filter { it.id.startsWith("discover:") },
+                myList + continueWatching.map { it.item })
+    }
+    val actions = remember { FocusRequester() }
+    val orbit = remember { FocusRequester() }
+    val collections = remember { FocusRequester() }
+    val lenses = remember { HomeLens.entries.associateWith { FocusRequester() } }
+    var focusOrbit by remember { mutableStateOf(false) }
+
+    fun filter(newLens: HomeLens) {
+        groupId = null
+        cardKey = null
+        lens = newLens
+        picking = false
+        focusOrbit = true
+    }
+    fun jump(id: String) {
+        if (groups.none { it.id == id }) lens = HomeLens.ALL
+        groupId = id
+        cardKey = null
+        picking = false
+        focusOrbit = true
+    }
+    fun toggleMap() {
+        if (!picking) mapId = group?.id
+        picking = !picking
+        focusOrbit = true
+    }
+    fun open() {
+        if (group == null) return
+        // A rapid arrow + OK may arrive before the next frame. Read the latest
+        // keyed selection, never the previous frame's artwork or episode.
+        if (picking) jump(mapId?.takeIf { id -> atlas.any { it.group.id == id } } ?: group.id)
+        else {
+            val selected = titles.firstOrNull { it.group.id == groupId && it.card?.key == cardKey }?.card
+                ?: current ?: return
+            val exact = selected.queued?.playTarget() ?: selected.resume?.target
+            if (exact != null) onPlay(exact) else vm.play(selected.item, onPlay)
+        }
+    }
+    fun options() {
+        if (group == null || current == null) return
+        if (group.category != null && current.queued != null) categoryActions = group.category to current.queued
+        else vm.openActions(current.item, group.source,
+            current.resume.takeIf { group.source == ActionsSource.CONTINUE_WATCHING })
+    }
+    fun queue(shuffle: Boolean) {
+        group?.category?.let { category ->
+            vm.playCategory(category, shuffle, onPlay)
+        }
+    }
+    fun delete() {
+        categoryDeleteError = null
+        categoryToDelete = group?.category
+    }
+    BackHandler(enabled = picking) { toggleMap() }
+    LaunchedEffect(current?.item) { vm.onHeroCandidateFocused(current?.item) }
+    LaunchedEffect(node != null, focusOrbit, categoryDialog) {
+        if (node != null && !categoryDialog && (focusOrbit || !vm.initialFocusPlaced)) {
+            withFrameNanos { }
+            if (orbit.requestFocus()) vm.initialFocusPlaced = true
+            focusOrbit = false
         }
     }
 
-    // Land d-pad focus on ▶ Play once per HomeViewModel lifetime — never again on
-    // back-navigation or late hero loads, which would yank focus out of a row
-    // mid-browse and auto-scroll the list back to the top.
-    val playFocusRequester = remember { FocusRequester() }
-    val heroVisible = hero != null
-    LaunchedEffect(heroVisible) {
-        if (heroVisible && !vm.initialFocusPlaced) {
-            if (runCatching { playFocusRequester.requestFocus() }.isSuccess) {
-                vm.initialFocusPlaced = true
-            }
-        }
-    }
-
-    Box(Modifier.fillMaxSize().background(VelvetColors.Background).onPreviewKeyEvent { event ->
-        // Some remotes route mic/search through the app; others reserve it for the system.
+    Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyUp && event.nativeKeyEvent.keyCode in setOf(
                 android.view.KeyEvent.KEYCODE_VOICE_ASSIST, android.view.KeyEvent.KEYCODE_SEARCH)) {
             categoryDialog = true
             true
         } else false
     }) {
-        HeroBackdrop(
-            backdropUrl = hero?.backdropUrl ?: hero?.posterUrl,
-            visible = !scrolledPastHero,
-        )
-        if (homeUnavailable && generatedCategories.isEmpty()) {
-            HomeUnavailableState(
-                onRetry = vm::retryFailedRows,
-                modifier = Modifier.align(Alignment.Center),
+        HeroBackdrop(item?.backdropUrl ?: item?.posterUrl ?: node?.art)
+        NightSky(Modifier.align(Alignment.CenterEnd).fillMaxWidth(.66f).fillMaxHeight())
+        Column(Modifier.fillMaxSize()) {
+            HomeTopBar(
+                lens = lens, onLens = { filter(it) }, mapOpen = picking, onCollections = { toggleMap() },
+                onCreate = { vm.categoryError.value = null; categoryDialog = true },
+                profile = activeProfile, onProfile = onProfile,
+                lensFocus = lenses, collectionsFocus = collections, createFocus = createCategoryFocus,
+                playFocus = orbit.takeIf { node != null },
             )
-        } else VerticalPivotLocal { LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(bottom = 27.dp + LocalDockContentInset.current),
-            modifier = Modifier.fillMaxSize().focusRestorer(),
-        ) {
-            item(key = "hero") {
-                HeroBillboard(
-                    hero = hero,
-                    inMyList = heroInMyList,
-                    playFocusRequester = playFocusRequester,
-                    createCategoryFocus = createCategoryFocus,
-                    onPlay = { hero?.let { vm.play(it, onPlay) } },
-                    onDetails = { hero?.let(onItemClick) },
-                    onToggleMyList = vm::toggleHeroMyList,
-                )
-            }
-            if (continueWatching.isNotEmpty()) {
-                item(key = "continue_watching") {
-                    ContinueWatchingRow(
-                        entries = continueWatching,
-                        onResume = onPlay,
-                        onLongClick = { entry ->
-                            vm.openActions(entry.item, ActionsSource.CONTINUE_WATCHING, entry)
-                        },
-                    )
-                }
-            }
-            if (myList.isNotEmpty()) {
-                item(key = "my_list") {
-                    HomeRow(
-                        title = "My List",
-                        style = RowStyle.POSTER,
-                        state = RowUiState.Loaded(myList),
-                        onItemClick = onItemClick,
-                        onItemLongClick = { vm.openActions(it, ActionsSource.MY_LIST) },
-                    )
-                }
-            }
-            generatedCategories.forEach { category ->
-                item(key = "generated_${category.id}") {
-                    CategoryRow(category, onPlay = { onPlay(it.playTarget()) },
-                        onPlayAll = { shuffle -> vm.playCategory(category, shuffle, onPlay) },
-                        onLongClick = { categoryActions = category to it },
-                        onDelete = { categoryDeleteError = null; categoryToDelete = category })
-                }
-            }
-            tmdbRows.forEachIndexed { index, spec ->
-                val state = rowStates[spec.id] ?: RowUiState.Loading
-                val visible = state is RowUiState.Loading ||
-                    (state is RowUiState.Loaded && state.items.isNotEmpty())
-                if (visible) {
-                    item(key = "row_${spec.id}") {
-                        HomeRow(
-                            title = spec.title,
-                            style = spec.style,
-                            state = state,
-                            onItemClick = onItemClick,
-                            onItemLongClick = { vm.openActions(it, ActionsSource.ROW) },
-                            // The hero follows focus through the FIRST row only.
-                            onItemFocused = if (index == 0) vm::onHeroCandidateFocused else null,
+            if (node != null && group != null) {
+                Row(Modifier.fillMaxWidth().weight(1f).padding(end = 34.dp)) {
+                    val left = Modifier.fillMaxHeight().weight(.46f)
+                    if (picking) {
+                        CollectionBillboard(group, actions, orbit, lenses.getValue(lens),
+                            { open() }, { queue(it) }, { delete() }, left)
+                    } else if (item != null) {
+                        HeroBillboard(
+                            item = item, card = current, inMyList = saved, group = group,
+                            detailsFocus = actions, orbitFocus = orbit, collectionsFocus = collections,
+                            onRelated = related?.let { matches ->
+                                {
+                                    extra = matches
+                                    jump(matches.id)
+                                }
+                            },
+                            onOptions = { options() },
+                            onQueue = { queue(it) }, onDelete = { delete() },
+                            onPlay = { open() }, onDetails = { onItemClick(item) },
+                            onToggleMyList = { vm.toggleMyList(item) }, modifier = left,
                         )
                     }
+                    Orrery(
+                        nodes = nodes, index = index, mapOpen = picking,
+                        focus = orbit, actionsFocus = actions,
+                        onSelect = { selected ->
+                            if (picking) mapId = selected.group.id
+                            else {
+                                groupId = selected.group.id
+                                cardKey = selected.card?.key
+                            }
+                        },
+                        onOpen = { open() },
+                        onHold = { if (picking) jump(group.id) else options() },
+                        modifier = Modifier.weight(.54f).fillMaxHeight(),
+                    )
+                }
+                Text(if (picking) "↑ ↓   Browse collections      ·      OK   Explore      ·      Back   Titles"
+                    else "←   Details      ·      ↑ ↓   Browse      ·      OK   ${if (current?.resume == null) "Play" else "Resume"}      ·      Hold OK   Options",
+                    style = MaterialTheme.typography.labelSmall, color = Haze.copy(.77f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 21.dp))
+            } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    lens == HomeLens.SAVED -> EmptyHomeLens("Your list is empty", "Save a title from Details to find it here.")
+                    homeUnavailable && generatedCategories.isEmpty() -> HomeUnavailableState(vm::retryFailedRows)
+                    tmdbRows.isEmpty() || tmdbRows.any { rowStates[it.id] == null || rowStates[it.id] == RowUiState.Loading } ->
+                        Text("Loading collections…", color = Haze, style = MaterialTheme.typography.titleMedium)
+                    else -> EmptyHomeLens("Nothing here yet", "Choose another filter or browse all collections.")
                 }
             }
-        } }
-        HomeTopBar(
-            showBackground = scrolledPastHero,
-            // DOWN from the top-bar icons must always land somewhere — focus search
-            // alone can strand focus there after back-navigation from Details. While
-            // the hero (and its Play button) is composed at the top of the list, route
-            // DOWN to it explicitly; once scrolled past (hero may be disposed), leave
-            // the default search, which finds the visible rows below the bar.
-            heroPlayFocusRequester = playFocusRequester
-                .takeIf { heroVisible && !scrolledPastHero },
-            activeProfile = activeProfile,
-            onProfile = onProfile,
-            onCreateCategory = { vm.categoryError.value = null; categoryDialog = true },
-            createCategoryFocus = createCategoryFocus,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        }
         if (queuePreparing || queueError != null) {
             QueuePreparationDialog(queuePreparing, queueError, vm::dismissQueuePreparation)
         }
         if (categoryDialog) CreateCategoryDialog(categoryBusy, categoryError,
-            onCreate = { prompt -> vm.createCategory(prompt) { categoryDialog = false } },
+            onCreate = { prompt -> vm.createCategory(prompt) { created ->
+                categoryDialog = false
+                filter(HomeLens.ALL)
+                jump(HomeCollection.categoryId(created.id))
+            } },
             onDismiss = { categoryDialog = false })
         categoryActions?.let { (category, item) ->
             MediaActionsSheet(title = item.title,
@@ -312,6 +337,9 @@ fun HomeScreen(
                             onRemoved = {
                                 categoryDeleting = false
                                 categoryToDelete = null
+                                picking = false
+                                groupId = null
+                                cardKey = null
                                 // The deleted rail no longer has a focus target. Restore to
                                 // the permanent creation button, never a detached card.
                                 restoreCreateFocus = true
@@ -444,155 +472,11 @@ private fun HomeUnavailableState(
     }
 }
 
-/**
- * Overlaid top bar — everything top-RIGHT (wordmark, then Search + Settings) so the
- * wordmark never clashes with hero title art baked into backdrops; bg fades in on
- * scroll. When [heroPlayFocusRequester] is non-null, DOWN from either icon jumps
- * straight to the hero Play button instead of relying on default focus search.
- */
 @Composable
-private fun HomeTopBar(
-    showBackground: Boolean,
-    heroPlayFocusRequester: FocusRequester?,
-    activeProfile: ProfileEntity?,
-    onProfile: () -> Unit,
-    onCreateCategory: () -> Unit,
-    createCategoryFocus: FocusRequester,
-    modifier: Modifier = Modifier,
-) {
-    val bgAlpha by animateFloatAsState(
-        targetValue = if (showBackground) 1f else 0f,
-        animationSpec = tween(220),
-        label = "topBarBg",
-    )
-    val barColor = VelvetColors.Background
-    val iconEscapeModifier = if (heroPlayFocusRequester != null) {
-        Modifier.focusProperties { down = heroPlayFocusRequester }
-    } else {
-        Modifier
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .drawBehind { drawRect(barColor.copy(alpha = 0.93f * bgAlpha)) }
-            .padding(horizontal = 48.dp)
-            // 24dp top = DESIGN.md overscan-safe minimum for text.
-            .padding(top = 24.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = "VELVET",
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontFamily = VelvetFonts.Display,
-                letterSpacing = 6.sp,
-            ),
-            color = VelvetColors.TextPrimary,
-        )
-        Spacer(Modifier.width(18.dp))
-        TopBarIconButton(
-            icon = Icons.Filled.Add,
-            contentDescription = "Create category",
-            onClick = onCreateCategory,
-            modifier = iconEscapeModifier.focusRequester(createCategoryFocus),
-        )
-        if (activeProfile != null) {
-            Spacer(Modifier.width(14.dp))
-            TopBarProfileButton(
-                profile = activeProfile,
-                onClick = onProfile,
-                modifier = iconEscapeModifier,
-            )
-        }
-    }
-}
-
-/** Small colored profile avatar in the top bar; selecting re-opens the picker. */
-@Composable
-private fun TopBarProfileButton(
-    profile: ProfileEntity,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = VelvetColors.Background.copy(alpha = 0f),
-            focusedContainerColor = VelvetColors.Background.copy(alpha = 0f),
-            pressedContainerColor = VelvetColors.Background.copy(alpha = 0f),
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, VelvetColors.FocusRing),
-                shape = RoundedCornerShape(9.dp),
-            ),
-        ),
-        glow = ClickableSurfaceDefaults.glow(
-            focusedGlow = Glow(
-                elevationColor = VelvetColors.FocusRing.copy(alpha = 0.3f),
-                elevation = 12.dp,
-            ),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
-        modifier = modifier.size(36.dp),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            ProfileAvatar(profile = profile, size = 32.dp)
-        }
-    }
-}
-
-@Composable
-private fun TopBarIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
-    Box(modifier = modifier.size(36.dp), contentAlignment = Alignment.Center) {
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = ClickableSurfaceDefaults.shape(CircleShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = VelvetColors.Surface.copy(alpha = 0.55f),
-            focusedContainerColor = VelvetColors.SurfaceHighlight,
-            pressedContainerColor = VelvetColors.SurfaceHighlight,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, VelvetColors.FocusRing),
-                shape = CircleShape,
-            ),
-        ),
-        glow = ClickableSurfaceDefaults.glow(
-            focusedGlow = Glow(
-                elevationColor = VelvetColors.FocusRing.copy(alpha = 0.3f),
-                elevation = 12.dp,
-            ),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (focused) VelvetColors.TextPrimary else VelvetColors.TextSecondary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-    if (focused) {
-        Text(
-            contentDescription,
-            style = MaterialTheme.typography.labelSmall,
-            color = VelvetColors.TextPrimary,
-            modifier = Modifier.align(Alignment.BottomCenter).offset(y = 24.dp).wrapContentWidth(unbounded = true),
-        )
-    }
+private fun EmptyHomeLens(title: String, subtitle: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, color = Pearl, style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(subtitle, color = Haze, style = MaterialTheme.typography.bodyMedium)
     }
 }

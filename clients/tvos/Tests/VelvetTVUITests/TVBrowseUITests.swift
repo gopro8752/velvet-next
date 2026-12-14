@@ -72,13 +72,65 @@ final class TVBrowseUITests: XCTestCase {
         XCTAssertLessThanOrEqual(description.frame.height, collapsedHeight + 2)
     }
 
-    func testLeftmostFocusedCardKeepsItsOutlineInsideScreen() throws {
+    func testFocusedTitleAndItsOrbitKeepTheirOutlinesInsideScreen() throws {
         app.launch()
         let card = app.buttons["home.card.movie.999001"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         try focus(card)
         assertFullyOnScreen(card, inset: 18)
-        capture("Leftmost focused home card")
+        XCTAssertTrue(card.hasFocus)
+        XCTAssertTrue(app.buttons["home.orbit.0"].waitForExistence(timeout: 5))
+        assertFullyOnScreen(app.buttons["home.orbit.0"], inset: 18)
+        capture("Selected title and neighboring artwork")
+    }
+
+    func testOrbitMovesBetweenTitlesAndZoomsOutWithoutOpeningDock() throws {
+        app.launch()
+        let first = app.buttons["home.card.movie.999001"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        try focus(first)
+        XCTAssertTrue(app.buttons["home.orbit.0"].waitForExistence(timeout: 5))
+        remote.press(.right)
+        let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.")).firstMatch
+        XCTAssertTrue(waitUntil { active.exists && active.hasFocus && !first.exists })
+        let selection = active.identifier
+        remote.press(.left)
+        let details = app.buttons["home.heroDetails"]
+        XCTAssertTrue(waitUntil { details.hasFocus })
+        remote.press(.up)
+        let library = app.buttons["home.collections"]
+        XCTAssertTrue(waitUntil { library.hasFocus })
+        remote.press(.select)
+        let collection = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.map.")).firstMatch
+        XCTAssertTrue(waitUntil { collection.exists && collection.hasFocus })
+        capture("Collection map")
+        remote.press(.menu)
+        XCTAssertTrue(waitUntil { active.exists && active.identifier == selection && active.hasFocus })
+        XCTAssertFalse(app.buttons["dock.home"].exists)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["player.play"].waitForExistence(timeout: 20))
+        remote.press(.menu)
+        XCTAssertTrue(details.waitForExistence(timeout: 10))
+    }
+
+    func testHomeFiltersChangeTheFocusedCollectionWithoutOpeningTheDock() throws {
+        app.launch()
+        try focus(app.buttons["home.heroDetails"])
+        remote.press(.up)
+        XCTAssertTrue(waitUntil { self.app.buttons["home.collections"].hasFocus })
+        for label in ["All", "Movies", "Series", "My List"] {
+            let filter = app.buttons["home.lens." + label]
+            remote.press(.right)
+            XCTAssertTrue(waitUntil { filter.hasFocus }, label)
+            remote.press(.select)
+            XCTAssertTrue(waitUntil { filter.isSelected }, label)
+            switch label {
+            case "Movies": XCTAssertTrue(app.buttons["home.card.movie.999001"].waitForExistence(timeout: 5))
+            case "Series": XCTAssertTrue(app.buttons["home.card.show.999002"].waitForExistence(timeout: 5))
+            default: break
+            }
+        }
+        XCTAssertFalse(app.buttons["dock.home"].exists)
     }
 
     func testCardContextMenuCanAddToMyList() throws {
@@ -99,7 +151,7 @@ final class TVBrowseUITests: XCTestCase {
             return
         }
         try select(addToList)
-        XCTAssertTrue(app.staticTexts["My List"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { self.app.buttons["home.heroList"].label.contains("In My List") })
     }
 
     func testProfileCreateRenameAndDeleteUsingRemote() throws {

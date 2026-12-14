@@ -12,7 +12,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -37,7 +41,7 @@ import tv.velvet.data.model.RowStyle
 import tv.velvet.data.tmdb.*
 import tv.velvet.di.AppContainer
 import tv.velvet.ui.HomeRowOrder
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 import java.time.LocalDate
 import kotlin.math.ceil
 
@@ -148,15 +152,15 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
 
     val categoryBusy = MutableStateFlow(false)
     val categoryError = MutableStateFlow<String?>(null)
-    fun createCategory(prompt: String, onCreated: () -> Unit) {
+    fun createCategory(prompt: String, onCreated: (Category) -> Unit) {
         if (categoryBusy.value) return
         val profile = activeProfileId.value
         viewModelScope.launch {
             categoryBusy.value = true
             categoryError.value = null
             try {
-                categories.generate(profile, prompt)
-                onCreated()
+                val created = categories.generate(profile, prompt)
+                if (activeProfileId.value == profile) onCreated(created)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 categoryError.value = error.message?.take(240) ?: "Couldn't create that category. Try again."
@@ -182,7 +186,7 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
-     * Initial d-pad focus goes to the hero Play button exactly once per VM lifetime —
+     * Initial D-pad focus goes to the central lens exactly once per VM lifetime —
      * NOT on every recomposition, which would steal focus mid-browse and on
      * back-navigation from Details/Player.
      */
@@ -190,9 +194,13 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
 
     /**
      * Hero details enrichment cache: "type:id" -> full MediaDetails (logo, runtime, …
-     * plus digitallyAvailable) so the rotation never refetches an item it has seen.
+     * plus availability). Bound this cache even during long browsing sessions.
      */
-    private val detailsCache = ConcurrentHashMap<String, MediaDetails>()
+    private val detailsCache = object : LinkedHashMap<String, MediaDetails>(48, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaDetails>?) = size > 48
+    }
+    // Keep a slot for visible art and details instead of flooding the same HTTP host.
+    private val fetchPermits = Semaphore(4)
 
     // ── TMDB rows ────────────────────────────────────────────────────────────
 
@@ -241,23 +249,28 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
     val rowStates: StateFlow<Map<String, RowUiState>> =
         combine(_tmdbRows, _rawRowStates, watchHistoryKeys) { specs, raw, history ->
             deriveRowStates(specs, raw, history)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    // ── Hero / featured rotation ─────────────────────────────────────────────
+    // ── Hero / launcher suggestions ─────────────────────────────────────────────
 
-    /** Item pinned by d-pad focus on a first-row card; overrides the idle rotation. */
+    /** The selected card determines both artwork and controls, including episode targets. */
     private val pinned = MutableStateFlow<MediaItem?>(null)
-    private val rotationTick = MutableStateFlow(0)
+    private val _recommendationSeed = MutableStateFlow<MediaDetails?>(null)
+    val recommendationSeed: StateFlow<MediaDetails?> = _recommendationSeed
+
+    private fun rememberSeed(details: MediaDetails) {
+        val recent = continueWatching.value.firstOrNull()?.item ?: myList.value.firstOrNull() ?: return
+        if (itemKey(recent) == itemKey(details.item)) _recommendationSeed.value = details
+    }
 
     /**
      * "type:id" keys discovered (via details enrichment) to be not digitally available —
-     * theater-only movies with nothing on usenet to stream. The automatic rotation must
-     * never tease them, so they are pruned from [featuredPool].
+     * exclude these from [featuredPool] when preparing launcher suggestions.
      */
     private val unavailableHeroKeys = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * Items the idle hero rotates through: the first non-empty row, minus known
+     * Suggestions for Velour: the first non-empty row, minus known
      * not-digitally-available items, capped at 10.
      */
     private val featuredPool: StateFlow<List<MediaItem>> =
@@ -280,33 +293,9 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
             pool
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /**
-     * The billboard item: pinned focus target if any, else the rotation pick — lazily
-     * enriched with details() (logoUrl, runtime, genres) which are cached per item.
-     * Rotation picks that turn out to be not digitally available are dropped (the pool
-     * prunes them, which advances the rotation); a pinned item keeps mirroring the
-     * card the user is pointing at regardless of availability.
-     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val hero: StateFlow<MediaItem?> =
-        combine(pinned, featuredPool, rotationTick) { pinnedItem, pool, tick ->
-            val base = pinnedItem ?: if (pool.isEmpty()) null else pool[tick % pool.size]
-            base to (pinnedItem != null)
-        }
-            .distinctUntilChanged()
-            .flatMapLatest { (base, isPinned) -> heroFlow(base, isPinned) }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val heroInMyList: StateFlow<Boolean> =
-        combine(
-            hero.distinctUntilChangedBy { it?.let { item -> "${item.type.key}:${item.id}" } },
-            activeProfileId,
-        ) { item, profile -> item to profile }
-            .flatMapLatest { (item, profile) ->
-                if (item == null) flowOf(false) else myListDao.isInList(profile, item.id, item.type.key)
-            }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val hero: StateFlow<MediaItem?> = pinned.flatMapLatest(::heroFlow)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // ── Local rails — re-filter whenever the active profile changes. ──────────
 
@@ -371,7 +360,9 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             combine(activeProfileId, hero, featuredPool) { profile, hero, pool ->
                 profile to (listOfNotNull(hero) + pool).distinctBy { "${it.type.key}:${it.id}" }.take(12)
-            }.collect { (profile, items) ->
+            }.distinctUntilChanged().collectLatest { (profile, items) ->
+                // Do not persist every title skipped during a held arrow key.
+                delay(350)
                 runCatching { container.launcherFeaturedCache.remember(profile, items) }
             }
         }
@@ -386,16 +377,6 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
                 .map { it.rowOrder }
                 .distinctUntilChanged()
                 .collect { order -> applyRowOrder(order) }
-        }
-        // Idle featured rotation: advance every 14s (long enough to actually read the
-        // overview) until the user pins via first-row focus.
-        viewModelScope.launch {
-            while (true) {
-                delay(HERO_ROTATION_MS)
-                if (pinned.value == null && featuredPool.value.size > 1) {
-                    rotationTick.update { it + 1 }
-                }
-            }
         }
     }
 
@@ -487,8 +468,8 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
 
     // ── Intents ──────────────────────────────────────────────────────────────
 
-    /** Called when a card in the FIRST row gains focus — the hero follows it. */
-    fun onHeroCandidateFocused(item: MediaItem) {
+    /** Called on lens changes or when a card gains focus in any shelf. */
+    fun onHeroCandidateFocused(item: MediaItem?) {
         pinned.value = item
     }
 
@@ -540,10 +521,6 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
     /** Home left the foreground (player, details, settings, background). */
     fun onHomePaused() {
         syncEngine.onHomeBackgrounded()
-    }
-
-    fun toggleHeroMyList() {
-        hero.value?.let(::toggleMyList)
     }
 
     /** Add/remove [item] from My List — shared by the hero button and actions sheet. */
@@ -599,17 +576,16 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
         }
         val specs = visible.filter { it.id in seasonalIds } + visible.filterNot { it.id in seasonalIds }
         _tmdbRows.value = specs
-        specs.forEach { spec ->
-            if (!_rawRowStates.value.containsKey(spec.id)) {
-                _rawRowStates.update { it + (spec.id to RowUiState.Loading) }
-                viewModelScope.launch { fetchRow(spec.id) }
-            }
+        val missing = specs.map { it.id }.filterNot(_rawRowStates.value::containsKey)
+        if (missing.isNotEmpty()) {
+            _rawRowStates.update { it + missing.associateWith { RowUiState.Loading } }
+            missing.forEach { id -> viewModelScope.launch { fetchRow(id) } }
         }
     }
 
     private suspend fun fetchRow(rowId: String) {
         val state = try {
-            RowUiState.Loaded(tmdb.rowItems(rowId))
+            fetchPermits.withPermit { RowUiState.Loaded(tmdb.rowItems(rowId)) }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -665,38 +641,27 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
     /** Stable cross-row identity for an item ("movie:1234"): dedupe + hero bookkeeping. */
     private fun itemKey(item: MediaItem) = "${item.type.key}:${item.id}"
 
-    private fun heroFlow(base: MediaItem?, isPinned: Boolean): Flow<MediaItem?> {
+    private fun heroFlow(base: MediaItem?): Flow<MediaItem?> {
         if (base == null) return flowOf(null)
+        val key = itemKey(base)
+        detailsCache[key]?.let {
+            rememberSeed(it)
+            return flowOf(mergeHero(base, it.item))
+        }
         return flow {
-            val key = itemKey(base)
-            val cached = detailsCache[key]
-            if (cached != null) {
-                if (!cached.digitallyAvailable && !isPinned) {
-                    // Known-unavailable item reached the rotation (cache warmed before
-                    // the pool pruned it) — never feature it; marking it shrinks the
-                    // pool, which advances the rotation to the next candidate.
-                    markHeroUnavailable(key)
-                    return@flow
-                }
-                emit(mergeHero(base, cached.item))
-                return@flow
-            }
             emit(base)
+            // Latest focus wins. Rapid navigation never starts requests for skipped cards.
+            delay(135)
             try {
                 val details = tmdb.details(base.id, base.type)
                 detailsCache[key] = details
-                if (!details.digitallyAvailable) {
-                    markHeroUnavailable(key)
-                    // Pinned = the user is pointing at this card, so keep mirroring it;
-                    // a rotation pick is dropped instead (pool prune swaps the hero).
-                    if (isPinned) emit(mergeHero(base, details.item))
-                } else {
-                    emit(mergeHero(base, details.item))
-                }
+                rememberSeed(details)
+                if (!details.digitallyAvailable) markHeroUnavailable(key)
+                emit(mergeHero(base, details.item))
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // keep showing the un-enriched hero; nothing else to do
+            } catch (_: Exception) {
+                // Cached title, progress and controls still work without detail metadata.
             }
         }
     }
@@ -764,9 +729,5 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
         } else {
             left
         }
-    }
-
-    private companion object {
-        const val HERO_ROTATION_MS = 14_000L
     }
 }

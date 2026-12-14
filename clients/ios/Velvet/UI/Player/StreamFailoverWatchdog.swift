@@ -1,13 +1,10 @@
+import VelvetCore
 import Foundation
 
 /// Bounds silent waits independently of VLC's HTTP retries. Sample with a
 /// monotonic clock on the player actor; reset on each source or explicit seek.
 /// The caller owns retry budgets, candidate selection and playback eligibility.
 struct StreamFailoverWatchdog {
-    static let startupNoProgressMs: Int64 = 6_000
-    static let startupMaxBufferingMs: Int64 = 12_000
-    static let rebufferNoProgressMs: Int64 = 15_000
-
     private var generation: UInt64?
     private var bufferingStartedAt: Int64?
     private var lastProgressAt: Int64 = 0
@@ -68,10 +65,7 @@ struct StreamFailoverWatchdog {
         }
         if progressed { lastProgressAt = nowMs }
         guard !triggered else { return false }
-        let noProgressLimit = hasPlayed ? Self.rebufferNoProgressMs : Self.startupNoProgressMs
-        let stalled = nowMs - lastProgressAt >= noProgressLimit
-        let startupExpired = !hasPlayed && nowMs - (bufferingStartedAt ?? nowMs) >= Self.startupMaxBufferingMs
-        if stalled || startupExpired { triggered = true }
+        triggered = velvet_failover(nowMs, bufferingStartedAt ?? nowMs, lastProgressAt, 0, hasPlayed)
         return triggered
     }
 }

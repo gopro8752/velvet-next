@@ -1,6 +1,8 @@
 <p align="center"><img src="docs/assets/velvet-hero.svg" alt="Velvet — Your library. Your screens. Your server." width="100%"></p>
 
-> **Playback recovery is now in mainline Velvet.** The backend can validate articles, recover from another provider, and repair original bytes with PAR2. Updated clients report playback position to drive bounded look-ahead. See [setup, reporting, and limits](RECOVERY.md).
+# Velvet Next
+
+An experimental fork of [Velvet](https://github.com/gopro8752/velvet-media) with a shared [Rust playback core](backend/core/README.md), a spatial home screen and [server-wide memory of failed sources](RECOVERY.md). Android and Apple client builds require Rust. For an isolated setup, see [testing beside an existing installation](BETA.md).
 
 <p align="center">
   <a href="#get-started">Get started</a> ·
@@ -21,15 +23,22 @@ This repository contains the backend, Android TV app, iPhone/iPad app, **Apple T
 
 ## On the big screen
 
-**Velvet for Shield and Android TV.** Cinematic artwork, a floating glass dock, and episode collections with Play all and Shuffle.
+**Focus on one title.** On Android TV and Apple TV, move up or down through nearby picks. Press Select on the center title to play or resume. Open Collections to move between groups. Back brings up the floating dock and returns focus when pressed again.
 
-[![Velvet home with cinematic artwork, the glass dock, and the Monstober episode collection](docs/screenshots/velvet-tv-home.png)](docs/screenshots/velvet-tv-home.png)
+[![Android TV with Blade Runner 2049 in focus, surrounded by six choices](docs/screenshots/next-tv.jpg)](docs/screenshots/next-tv.jpg)
 
-**A closer look.** Full title artwork, an expandable description, and cast browsing.
+**Zoom out to change collections.** Pick a collection to return to its titles. Continue Watching and personal categories follow the active profile.
 
-[![Dune: Part Two detail page with artwork, description, playback controls, and cast](docs/screenshots/velvet-tv-details.png)](docs/screenshots/velvet-tv-details.png)
+[![Android TV collection picker](docs/screenshots/next-collections.jpg)](docs/screenshots/next-collections.jpg)
 
-*Actual app captures from a 1080p Android TV emulator, using a demonstration profile. Continue Watching entries shown below are staged. Artwork and third-party app marks belong to their respective owners. Click an image for full resolution.*
+**On iPhone and iPad**, tap a nearby title or drag toward it to bring it into focus. Tap the center to play, spread two fingers for details, or pinch inward to open the library. Visible buttons provide the same actions.
+
+<p align="center">
+  <a href="docs/screenshots/next-phone.jpg"><img src="docs/screenshots/next-phone.jpg" alt="Velvet Next on iPhone" width="23%"></a>
+  <a href="docs/screenshots/next-apple-tv.jpg"><img src="docs/screenshots/next-apple-tv.jpg" alt="Velvet Next on Apple TV" width="74%"></a>
+</p>
+
+*App captures from the Android TV emulator and Apple simulators with demonstration profiles. Artwork and third-party marks belong to their respective owners.*
 
 ## Velour: your Velvet home screen
 
@@ -83,7 +92,7 @@ AI categories are optional. The backend can invoke the official Codex CLI after 
 - Choose a source, audio track, or subtitle; seek, move to the previous/next episode, and keep autoplay going.
 - Browse verified SpongeBob story bundles as one episode. Stream matching checks the bundled story titles, and autoplay advances past the entire bundle instead of replaying its second story as another full episode. Unknown groupings retain their original metadata.
 - Check candidate sources concurrently, prefer the best-quality prepared option, and retain prepared alternatives. Failed starts continue through untried sources instead of stopping after four attempts.
-- Recover original stream bytes using another provider or PAR2, look ahead from playback position, and prepare alternative playback paths. Recovery is bounded and cannot guarantee uninterrupted playback for every release. [Recovery setup →](RECOVERY.md)
+- Skip known bad sources across profiles, check upcoming data, try the same article on another provider and prepare alternate releases. Switching releases may briefly interrupt playback. [Reliability setup →](RECOVERY.md)
 - Retry temporary connection failures without immediately abandoning a working stream, and block a troublesome release group for an individual show.
 - Use backend compatibility processing for formats a client cannot play directly, including mobile audio conversion when needed. Capable TV clients can retain the original audio path; actual passthrough depends on the device, player, and sound system.
 - Use intro skipping where detection data is available.
@@ -125,12 +134,14 @@ The private admin portal brings viewing activity and server capacity together:
 - Profile, device, and title breakdowns, active sessions, and CSV exports.
 - Provider connection limits, busy/free capacity, queues, traffic, and errors.
 - Startup, buffering, source switches, and other playback-quality measurements.
-- Article rescues, PAR2 outcomes, failure reasons, repair traffic, repaired bytes delivered, and average source switches per measured watch.
+- Provider retries, rejected sources, skipped repeat checks, affected sessions and average source switches per measured watch.
 - CPU, memory, and disk visibility, with retained analytics for the last 90 days.
 
 Reports start when compatible clients send measured playback events. Existing watch progress is not retroactively converted into viewing history. Provider headroom reflects this backend's configured limits and usage; it cannot see connections used by separate downloaders on the same account. Admin access has its own private key, separate from the client token. [Admin setup →](backend/README.md#admin-portal)
 
 ## How it works
+
+The backend links Velvet Core directly. Android calls it through JNI and Apple apps through a C module. It centralizes ranking, format checks, recovery decisions, progress rules and handoff validation. Native code still handles rendering, hardware decoding, networking, storage and input. Roku keeps its SceneGraph home screen and consumes server decisions. [Read the design, build instructions and reproducible benchmarks](backend/core/README.md).
 
 ```mermaid
 flowchart LR
@@ -158,8 +169,8 @@ Metadata and artwork are loaded at runtime. Your provider credentials and TMDB k
 You need Docker with Compose, an NNTP provider, a compatible Newznab indexer, and your own TMDB API key for metadata. Clone the repository and create private configuration:
 
 ```sh
-git clone https://github.com/gopro8752/velvet-media.git
-cd velvet-media/backend
+git clone https://github.com/gopro8752/velvet-next.git
+cd velvet-next/backend
 mkdir -p config
 chmod 700 config
 cp velvet.toml.example config/velvet.toml
@@ -178,7 +189,7 @@ The example binds to loopback. Configure your own trusted network access or HTTP
 
 ### 2. Build a client and connect it
 
-Follow the platform guide in [the apps table](#the-apps). Set your backend URL and matching client token in the app. Metadata uses the TMDB key configured on your backend; you do not need to enter it again on Android, iOS, or Roku. Select or create a profile.
+Install the [Rust targets for your platform](backend/core/README.md#build-requirements) for Android and Apple builds. Follow the platform guide in [the apps table](#the-apps). Set your backend URL and matching client token in the app. Metadata uses the TMDB key configured on your backend; you do not need to enter it again on Android, iOS, or Roku. Select or create a profile.
 
 Use your own signing identity for device builds. For the complete Android TV experience, build Velvet and Velour as a pair and sign them with the same certificate so their protected local integration works. Do not redistribute a build containing personal credentials.
 

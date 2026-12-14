@@ -2,7 +2,11 @@
 
 A native SwiftUI client for a self-hosted Velvet backend. The public source contains no shared API key, backend account, signing team, certificate, or provisioning profile.
 
+Tap a nearby title to bring it into focus, or drag from the center toward it. Tap the center to play or resume. Pinch inward for the library and spread two fingers for details. Buttons offer the same actions.
+
 ## Build in Simulator
+
+Install Rust via rustup and run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For Intel or universal simulator builds add `x86_64-apple-ios`. Xcode builds [Velvet Core](../../backend/core/README.md) automatically.
 
 Requirements: a recent full Xcode installation with an iOS Simulator SDK, XcodeGen, and internet access for Swift Package Manager dependencies. The deployment target is iOS 17.0.
 
@@ -25,9 +29,9 @@ Credentials entered in Settings are device-local app preferences. An app built w
 
 ## Playback recovery and reporting
 
-A configured recovery-enabled backend receives small playback-position heartbeats for each movie or episode, allowing it to verify upcoming bytes, try another provider, and repair the original release before the player reaches missing data. The app uses the same watch identifier for the admin recovery report and reports attempted versus successful source switches, manual versus automatic switches, rebuffering, and seeks. These requests never send provider credentials to a different origin.
+A configured recovery-enabled backend receives small playback-position heartbeats for each movie or episode, allowing it to verify upcoming bytes, try another provider and prepare alternate sources. The app uses the same watch identifier for the admin recovery report and reports attempted versus successful source switches, manual versus automatic switches, rebuffering, and seeks. These requests never send provider credentials to a different origin.
 
-Established playback receives bounded retries before changing releases. After 30 seconds of continuously advancing video, the automatic source-switch budget renews without reusing failed releases. Startup still has a short deadline. Repair and alternative playback remain best-effort: a release with insufficient parity or incompatible alternate encoding cannot be guaranteed seamless.
+Established playback receives bounded retries before changing releases. After 30 seconds of continuously advancing video, the automatic source-switch budget renews without reusing failed releases. Startup still has a short deadline. A source switch can briefly interrupt playback. See [shared source history](../../RECOVERY.md) for the rules on skipping failed sources.
 
 ## Tests
 

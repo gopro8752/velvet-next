@@ -4,6 +4,8 @@ Velvet is a remote-first media client built with Kotlin, Compose for TV, Media3,
 
 This repository contains the client software, not a media library, provider subscription, API credential, or hosted backend. Configure services you are entitled to use. See the [repository setup](../../README.md) for the other components.
 
+On Home, use Up and Down to bring a nearby title into focus. Select plays or resumes it. Left moves to the actions. Choose Collections to browse groups, or Back to toggle the dock.
+
 ## First launch
 
 Open **Settings** from the dock. Configure:
@@ -18,6 +20,12 @@ Live TV, sports, AI categories, cross-device sync, and reporting depend on the m
 The playback reporter sends title/profile/device information and measured playing/buffering time to the **configured Velvet backend**. It uses an app-install identifier and the backend token, sends asynchronously, and does not report media URLs or upstream credentials. Clearing the backend configuration disables reporting. See the server documentation before sharing a deployment with other people.
 
 ## Build
+
+Install Rust via rustup and the Android NDK 28.2.13676358. Gradle builds the [shared core](../../backend/core/README.md) and JNI adapter for each selected architecture.
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
 
 Use JDK 17 and the Android command-line tools or Android Studio. Install Android SDK Platform 37.2 and the build tools requested by Gradle. Set `ANDROID_HOME` to your SDK directory, or create an untracked `local.properties` containing `sdk.dir=/path/to/android-sdk`.
 
@@ -50,21 +58,7 @@ release matches; TV blocks continue to apply to that release group for the show.
 Both are saved on this device. **Reset blocked releases** reverses the blocks for
 the current title, including when every source has been blocked.
 
-The mainline app reports playback position, measured duration, buffered position,
-a temporary session ID, and a seek generation to the configured backend's
-`/stream/:id/playback` endpoint while a native stream is open; leaving playback
-sends a stop. This lets the server verify upcoming data, repair missing articles
-before playback reaches them when possible, and attribute results to the watch
-in the admin dashboard. Other sources and older servers keep normal fallback
-behavior. Position reports contain no title, profile, or provider secret.
-
-**Playback options → Stream recovery** shows server status and verified seconds ahead
-only when the backend has a trustworthy media-time index, plus PAR2 phase and charged repair
-download budget when available (including conservative charges for partial failures). A missing index displays
-an explicit unavailable value. Repairs do not add a toast or overlay to playback.
-Fresh recovery work can defer speculative source changes; actual player errors and
-the ordinary stall deadline still fail over. A different release is not guaranteed
-to preserve the same scene, audio, or encoding boundaries.
+While watching, the app sends position, duration, buffered position, session ID and seek generation to the configured backend. With read-ahead enabled, the server can check upcoming data, request an identical article from another provider and prepare another source. The [Reliability report](../../RECOVERY.md) shows server verdicts and playback outcomes. A different release may have different timing or audio.
 
 ### Isolated development install
 

@@ -1,5 +1,7 @@
 package tv.velvet.ui.player
 
+import tv.velvet.core.VelvetCore
+
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
@@ -137,8 +139,6 @@ data class PlayerUiState(
     val blockedMovieReleaseCount: Int = 0,
     val canBlockCurrentRelease: Boolean = false,
     val groupActionError: String? = null,
-    val recoveryDiagnostics: ExactRecoveryState? = null,
-    val repairDiagnostics: ExactRepairState? = null,
     /** Display name of the active embedded subtitle track; null = subtitles off. */
     val subtitleLabel: String? = null,
     val subtitleAvailable: Boolean = false,
@@ -698,7 +698,7 @@ class PlayerViewModel(
                 (row.season != curSeason || row.episode != curEpisode))
         ) return null
         if (row.positionMs < RESUME_MIN_MS) return null
-        if (row.durationMs > 0 && row.positionMs >= row.durationMs * 95 / 100) return null
+        if (VelvetCore.completed(row.positionMs, row.durationMs)) return null
         return PendingSeek(row.positionMs, guardNearEnd = true)
     }
 
@@ -888,8 +888,6 @@ class PlayerViewModel(
                 errorMessage = null,
                 canChooseStream = false,
                 currentStreamUrl = stream.url,
-                recoveryDiagnostics = null,
-                repairDiagnostics = null,
                 canBlockCurrentRelease = canBlockCurrentRelease(),
                 isBuffering = true,
             )
@@ -900,7 +898,7 @@ class PlayerViewModel(
         val seek = pendingSeek ?: return
         pendingSeek = null
         val dur = player.duration
-        if (seek.guardNearEnd && dur > 0 && seek.positionMs >= dur * 95 / 100) return
+        if (seek.guardNearEnd && dur > 0 && VelvetCore.completed(seek.positionMs, dur)) return
         player.seekTo(seek.positionMs.coerceAtLeast(0L))
         resetStallDeadline()
         requestRecoveryPreparation()
@@ -1040,7 +1038,6 @@ class PlayerViewModel(
         recoveryRevision++
         recoveryPrepareRequested = true
         preparedFallback = null
-        if (BuildConfig.EXACT_RECOVERY) _state.update { it.copy(recoveryDiagnostics = null, repairDiagnostics = null) }
     }
 
     /** Report playback for exact recovery and keep an alternate available as ordinary fallback. */
@@ -1092,7 +1089,6 @@ class PlayerViewModel(
                     // A seek while the request was in flight invalidates the old warm point.
                     if (revision != recoveryRevision) continue
                     val exactRecovery = health?.exactRecovery?.takeIf { BuildConfig.EXACT_RECOVERY }
-                    _state.update { it.copy(recoveryDiagnostics = exactRecovery, repairDiagnostics = health?.repair?.takeIf { BuildConfig.EXACT_RECOVERY }) }
                     preparedFallback = health?.takeIf { preparedRevision == revision }?.let {
                         StreamRecoveryApi.preparedCandidate(stream, it, candidates, requestedFraction)
                             ?.takeIf { candidate -> candidate.url !in blacklistedUrls && isSelectable(candidate) }
@@ -1149,7 +1145,7 @@ class PlayerViewModel(
         hostStopped = false
         resetStallDeadline()
         if (recoveryJob?.isActive != true) currentStream?.let(::watchRecovery)
-        // Leaving playback cancels expensive repair. If that interrupted a paused
+        // If leaving playback interrupted a paused
         // network read, prepare the same resource/position when the viewer resumes.
         if (BuildConfig.EXACT_RECOVERY && currentStream != null && player.playerError != null) player.prepare()
         player.play()
@@ -1169,7 +1165,7 @@ class PlayerViewModel(
         requestRecoveryPreparation()
         // Seeking out of the ended/credits zone resumes playback (playWhenReady is true):
         // let the episode end "again" later, and drop a stale EndChoice card.
-        if (wasEnded || (dur != null && clamped < dur * 95 / 100)) {
+        if (wasEnded || (dur != null && !VelvetCore.completed(clamped, dur))) {
             endedHandled = false
             if (_state.value.upNext is UpNextUi.EndChoice) {
                 _state.update { it.copy(upNext = UpNextUi.Hidden) }
@@ -1608,7 +1604,7 @@ class PlayerViewModel(
         if (isQueue || details == null) return
         if (positionMs < 5_000) return
         runCatching {
-            if (durationMs > 0 && positionMs >= durationMs * 95 / 100) {
+            if (VelvetCore.completed(positionMs, durationMs)) {
                 if (target.type == MediaType.SHOW) {
                     markWatched(season, episode)
                     val next = awaitNextEpisode()

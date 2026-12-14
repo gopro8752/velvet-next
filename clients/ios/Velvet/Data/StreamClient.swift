@@ -1,8 +1,9 @@
+import VelvetCore
 import Foundation
 
 enum StreamStartupSelection {
     static func canAdvance(established: Bool, attempts: Int, remaining: Int, maximum: Int = 4) -> Bool {
-        remaining > 0 && (!established || attempts < maximum)
+        velvet_allow_switch(established, Int32(clamping: attempts), Int32(clamping: maximum), remaining > 0)
     }
 }
 
@@ -48,7 +49,7 @@ final class StreamClient: StreamRepository {
 
     func streams(imdbId: String, type: MediaType, season: Int?, episode: Int?) async -> [StreamOption] {
         if imdbId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return [] }
-        let sources = await MainActor.run { settings.streamSources }.filter(\.enabled)
+        let (sources, backend) = await MainActor.run { (settings.streamSources.filter(\.enabled), settings.syncUrl) }
         if sources.isEmpty { return [] }
 
         let streamPath: String
@@ -65,7 +66,7 @@ final class StreamClient: StreamRepository {
         return await withTaskGroup(of: (Int, [StreamOption]).self) { group in
             for (index, source) in sources.enumerated() {
                 group.addTask {
-                    let options = await self.querySourceWithTimeout(source, streamPath)
+                    let options = await self.querySourceWithTimeout(source, streamPath, backend: backend)
                     return (index, options)
                 }
             }
@@ -86,49 +87,18 @@ final class StreamClient: StreamRepository {
     /// quality: a 90 GB WEB-DL re-encode must never outrank a 60 GB UHD remux
     /// with DV and lossless audio, which is exactly what sorting size-first did.
     func sortStreams(_ streams: [StreamOption], preferredQuality: String) -> [StreamOption] {
-        // Rank keys are computed ONCE per stream, up front: every StreamTags
-        // helper lower-cases and regex-scans the title, and paying that inside
-        // the comparator would repeat it for each of the O(n log n) comparisons.
-        struct RankKey {
-            let readiness: Int
-            let is3D: Bool
-            let prefMatch: Bool
-            let qualityRank: Int
-            let isRemux: Bool
-            let hdrRank: Int
-            let audioRank: Int
-            let sizeBytes: Int64
+        // Core returns an ascending quality key. Keep sizes at full precision.
+        let keys = streams.map { stream in
+            let quality = stream.quality ?? ""
+            return velvet_rank(stream.title, stream.title.utf8.count,
+                               quality, quality.utf8.count, preferredQuality, preferredQuality.utf8.count,
+                               UInt8(clamping: stream.startupReadiness?.rank ?? 1))
         }
-        let keys: [RankKey] = streams.map { stream in
-            RankKey(
-                readiness: stream.startupReadiness?.rank ?? 1,
-                is3D: StreamTags.is3D(stream.title),
-                prefMatch: stream.quality?.caseInsensitiveCompare(preferredQuality) == .orderedSame,
-                qualityRank: Self.qualityRank(stream.quality),
-                isRemux: StreamTags.isRemux(stream.title),
-                hdrRank: StreamTags.hdrRank(stream.title),
-                audioRank: StreamTags.audioRank(stream.title),
-                sizeBytes: stream.sizeBytes ?? -1
-            )
-        }
-        return streams.indices
-            .sorted { li, ri in
-                let l = keys[li]
-                let r = keys[ri]
-                if l.readiness != r.readiness { return l.readiness < r.readiness }
-                // 3D (side-by-side / over-under) sinks below every 2D release:
-                // it's almost never wanted on a normal screen, so a 3D release
-                // only surfaces if nothing else exists.
-                if l.is3D != r.is3D { return !l.is3D }
-                if l.prefMatch != r.prefMatch { return l.prefMatch }
-                if l.qualityRank != r.qualityRank { return l.qualityRank > r.qualityRank }
-                if l.isRemux != r.isRemux { return l.isRemux }
-                if l.hdrRank != r.hdrRank { return l.hdrRank > r.hdrRank }
-                if l.audioRank != r.audioRank { return l.audioRank > r.audioRank }
-                if l.sizeBytes != r.sizeBytes { return l.sizeBytes > r.sizeBytes }
-                return li < ri // stable, like Kotlin sortedWith
-            }
-            .map { streams[$0] }
+        return streams.indices.sorted { l, r in
+            if keys[l] != keys[r] { return keys[l] < keys[r] }
+            let a = streams[l].sizeBytes ?? -1, b = streams[r].sizeBytes ?? -1
+            return a == b ? l < r : a > b
+        }.map { streams[$0] }
     }
 
     func autoPick(_ streams: [StreamOption], preferredQuality: String, previousBingeGroup: String?) -> StreamOption? {
@@ -265,10 +235,10 @@ final class StreamClient: StreamRepository {
     // MARK: - per-source query
 
     /// Races the fetch against a 12s clock; timeout or any error = [] for that source.
-    private func querySourceWithTimeout(_ source: StreamSourceConfig, _ streamPath: String) async -> [StreamOption] {
+    private func querySourceWithTimeout(_ source: StreamSourceConfig, _ streamPath: String, backend: String) async -> [StreamOption] {
         await withTaskGroup(of: [StreamOption]?.self) { group in
             group.addTask {
-                await self.querySource(source, streamPath)
+                await self.querySource(source, streamPath, backend: backend)
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: Self.sourceTimeoutNs)
@@ -280,7 +250,7 @@ final class StreamClient: StreamRepository {
         }
     }
 
-    private func querySource(_ source: StreamSourceConfig, _ streamPath: String) async -> [StreamOption] {
+    private func querySource(_ source: StreamSourceConfig, _ streamPath: String, backend: String) async -> [StreamOption] {
         guard let base = Self.normalizeBaseUrl(source.baseUrl),
               let url = URL(string: "\(base)/\(streamPath)") else { return [] }
         var request = URLRequest(url: url)
@@ -291,7 +261,7 @@ final class StreamClient: StreamRepository {
                 return [] // non-200 — never throw
             }
             let parsed = try JSONDecoder().decode(StremioStreamsResponse.self, from: data)
-            return (parsed.streams ?? []).compactMap { option(from: $0, sourceName: source.name) }
+            return (parsed.streams ?? []).compactMap { option(from: $0, sourceName: source.name, sourceBase: base, backend: backend) }
         } catch {
             return [] // network error, bad JSON, cancellation — never throw
         }
@@ -307,9 +277,32 @@ final class StreamClient: StreamRepository {
         return base
     }
 
+    /// Rebase only registered Velvet streams returned by the configured
+    /// resolver. Never forward another add-on's media to the household backend.
+    static func playbackURL(_ raw: URL, queried: String, backend: String) -> URL {
+        guard let source = normalizeBaseUrl(queried), let target = normalizeBaseUrl(backend),
+              source == target, var base = URLComponents(string: target),
+              base.host != nil, base.user == nil, base.password == nil,
+              base.query == nil, base.fragment == nil,
+              let advertised = URLComponents(url: raw, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(advertised.scheme?.lowercased() ?? ""),
+              advertised.user == nil, advertised.password == nil,
+              let host = advertised.host, velvet_local_origin(host, host.utf8.count) else { return raw }
+        let prefix = base.percentEncodedPath
+        var path = advertised.percentEncodedPath
+        if !velvet_handoff(path, path.utf8.count), !prefix.isEmpty, path.hasPrefix(prefix + "/") {
+            path.removeFirst(prefix.count)
+        }
+        guard velvet_handoff(path, path.utf8.count) else { return raw }
+        base.percentEncodedPath = prefix + path
+        base.percentEncodedQuery = advertised.percentEncodedQuery
+        base.percentEncodedFragment = advertised.percentEncodedFragment
+        return base.url ?? raw
+    }
+
     // MARK: - mapping & parsing
 
-    private func option(from dto: StremioStreamDto, sourceName: String) -> StreamOption? {
+    private func option(from dto: StremioStreamDto, sourceName: String, sourceBase: String, backend: String) -> StreamOption? {
         // Torrent entries carry infoHash without url — only direct http(s) URLs are playable.
         let trimmedUrl = dto.url?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let trimmedUrl,
@@ -339,7 +332,7 @@ final class StreamClient: StreamRepository {
                 }
             ?? "Stream"
         return StreamOption(
-            url: playableUrl,
+            url: Self.playbackURL(playableUrl, queried: sourceBase, backend: backend),
             title: displayTitle,
             quality: Self.parseQuality(haystack),
             sizeBytes: sizeBytes,
@@ -403,16 +396,6 @@ final class StreamClient: StreamRepository {
         if value >= 9.2e18 { return Int64.max }
         if value <= -9.2e18 { return Int64.min }
         return Int64(value)
-    }
-
-    private static func qualityRank(_ quality: String?) -> Int {
-        switch quality?.lowercased() {
-        case "2160p": return 4
-        case "1080p": return 3
-        case "720p": return 2
-        case "480p": return 1
-        default: return 0
-        }
     }
 
     private func nonBlank(_ s: String?) -> String? {

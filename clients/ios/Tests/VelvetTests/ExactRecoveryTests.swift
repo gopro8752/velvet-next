@@ -2,6 +2,23 @@ import XCTest
 @testable import Velvet
 
 final class ExactRecoveryTests: XCTestCase {
+    func testLocalStreamAddressUsesReachedBackendOnlyForCanonicalRegisteredPaths() throws {
+        let base = "https://velvet.example.com/api"
+        let path = "/stream/0123456789abcdef"
+        func routed(_ raw: String, from source: String? = nil) throws -> String {
+            StreamClient.playbackURL(try XCTUnwrap(URL(string: raw)), queried: source ?? base + "/manifest.json",
+                                     backend: base).absoluteString
+        }
+        let local = "http://localhost:8799"
+        XCTAssertEqual(try routed(local + path + "?position=8"), base + path + "?position=8")
+        XCTAssertEqual(try routed("http://[::1]:8799/api" + path), base + path)
+        XCTAssertEqual(try routed(local + path, from: "https://addon.example.com"), local + path)
+        for raw in [local + "/not-a-stream", "https://media.example.com" + path,
+                    "http://user@localhost" + path, local + path + "/nested"] {
+            XCTAssertEqual(try routed(raw), raw)
+        }
+    }
+
     @MainActor
     func testVerifiedSourceWinsOverUnknownQualityAndStickyGroup() {
         let name = "velvet-startup-selection-" + UUID().uuidString
