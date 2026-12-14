@@ -7,13 +7,22 @@ pub fn should_failover(
     last_progress: i64,
     retry_until: i64,
     established: bool,
+    fast_startup: bool,
 ) -> bool {
     let stalled = now.saturating_sub(last_progress);
     let age = now.saturating_sub(start);
     if established {
         stalled >= 15_000 && (now >= retry_until || age >= 30_000)
     } else {
-        stalled >= 6_000 || age >= 12_000
+        // Only shorten a silent automatic load when another eligible release
+        // exists. Once bytes or metadata arrive, allow the ordinary media
+        // startup budget. Some large files need several seconds to index.
+        let limit = if fast_startup && last_progress <= start {
+            2_000
+        } else {
+            6_000
+        };
+        stalled >= limit || age >= 12_000
     }
 }
 
@@ -64,13 +73,23 @@ pub fn display_supports(
 mod tests {
     use super::*;
     #[test]
+    fn only_silent_automatic_starts_with_a_backup_take_the_short_path() {
+        assert!(!should_failover(2_999, 1_000, 1_000, 0, false, true));
+        assert!(should_failover(3_000, 1_000, 1_000, 0, false, true));
+        assert!(!should_failover(3_000, 1_000, 1_000, 0, false, false));
+        assert!(!should_failover(4_000, 1_000, 1_200, 0, false, true));
+        assert!(should_failover(7_200, 1_000, 1_200, 0, false, true));
+        assert!(!should_failover(7_200, 1_000, 1_000, 0, true, true));
+    }
+
+    #[test]
     fn hard_deadlines_override_drips_and_endless_retries() {
-        assert!(!should_failover(5999, 0, 0, 0, false));
-        assert!(should_failover(6000, 0, 0, i64::MAX, false));
-        assert!(should_failover(12000, 0, 11999, 0, false));
-        assert!(!should_failover(15000, 0, 0, 16000, true));
-        assert!(should_failover(30000, 0, 0, i64::MAX, true));
-        assert!(!should_failover(2, 40, 40, 0, false));
+        assert!(!should_failover(5999, 0, 0, 0, false, false));
+        assert!(should_failover(6000, 0, 0, i64::MAX, false, false));
+        assert!(should_failover(12000, 0, 11999, 0, false, false));
+        assert!(!should_failover(15000, 0, 0, 16000, true, false));
+        assert!(should_failover(30000, 0, 0, i64::MAX, true, false));
+        assert!(!should_failover(2, 40, 40, 0, false, false));
     }
     #[test]
     fn progress_and_rebuffering_exclude_unknown_and_seeks() {

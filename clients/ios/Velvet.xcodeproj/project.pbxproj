@@ -26,6 +26,7 @@
 		287232B788C284A22858AC14 /* inter.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5A095522A6DB2D151794BB7C /* inter.ttf */; };
 		2F5F142B7628A01B7FB46129 /* Outfit-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 451CB6F1C5D0A33BAC4873E1 /* Outfit-OFL.txt */; };
 		3099E2C31F39D02238F9E102 /* ProfileAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAF1BCEB5C2E323ACFB31C5D /* ProfileAvatar.swift */; };
+		30AEA35C20D8830D12FB6956 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E5E5139DB74AC1ABAAF65395 /* PrivacyInfo.xcprivacy */; };
 		3543C06D917B7FFB6DF14119 /* TmdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC891595CD1E7531E0EFF6A9 /* TmdbClient.swift */; };
 		3650967AC86361B435A15672 /* StreamLookahead.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F17D66F1E718884199AD55 /* StreamLookahead.swift */; };
 		3D10E5A7B50FE7DABF54D83F /* PlayerRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D99977E0A3D21121C31186 /* PlayerRecovery.swift */; };
@@ -213,6 +214,7 @@
 		DDF1704F450D81DD4C5AA42C /* TmdbRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TmdbRequest.swift; sourceTree = "<group>"; };
 		E17D16AF62BDCDCC5BF48ABB /* StreamTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamTags.swift; sourceTree = "<group>"; };
 		E215B1BBB8FC62B61D6C0434 /* LiveSportsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSportsUITests.swift; sourceTree = "<group>"; };
+		E5E5139DB74AC1ABAAF65395 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		E906C41CBBB4DB147FBD573A /* HomeCategories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCategories.swift; sourceTree = "<group>"; };
 		E913C46640E7803F5F817DE9 /* PlayerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerControls.swift; sourceTree = "<group>"; };
 		EAE4E96000F5FAF7B6908A08 /* LiveTV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTV.swift; sourceTree = "<group>"; };
@@ -411,6 +413,7 @@
 			isa = PBXGroup;
 			children = (
 				201FC71D75C85092867F6896 /* Info.plist */,
+				E5E5139DB74AC1ABAAF65395 /* PrivacyInfo.xcprivacy */,
 				09F8124221EB7D9F85E2C2D6 /* VelvetApp.swift */,
 				E6B7023ABB8DCF5EE0C43666 /* Core */,
 				C25A85436196E8E9D65FC313 /* Data */,
@@ -622,6 +625,7 @@
 				E98B31AD0BCEB14DF599DEBB /* Assets.xcassets in Resources */,
 				22D1AA6435B12854E854CC66 /* Inter-OFL.txt in Resources */,
 				2F5F142B7628A01B7FB46129 /* Outfit-OFL.txt in Resources */,
+				30AEA35C20D8830D12FB6956 /* PrivacyInfo.xcprivacy in Resources */,
 				EDEF8D59B7B377BDDDAAA3F4 /* VLCKit-LICENSE.txt in Resources */,
 				287232B788C284A22858AC14 /* inter.ttf in Resources */,
 				D9B11F98CEEAD798EA209840 /* outfit.ttf in Resources */,

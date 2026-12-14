@@ -37,6 +37,7 @@ protocol StreamRepository: Sendable {
     /// `limit:` here; the implementation defaults it to 5 and the extension below
     /// gives callers the one-argument form.
     func probeStreams(_ streams: [StreamOption], limit: Int) async -> [StreamOption]
+    func quickStartupReadiness(_ streams: [StreamOption]) async -> [StreamOption]
     /// Read cached backend startup checks, never download media on the client.
     func refreshStartupReadiness(_ streams: [StreamOption], waitForReady: Bool) async -> [StreamOption]
 }
@@ -54,6 +55,7 @@ extension StreamRepository {
     }
 
 
+    func quickStartupReadiness(_ streams: [StreamOption]) async -> [StreamOption] { streams }
     func refreshStartupReadiness(_ streams: [StreamOption], waitForReady: Bool) async -> [StreamOption] { streams }
     /// `probeStreams(sorted)` — the spec's `limit = 5` default.
     func probeStreams(_ streams: [StreamOption]) async -> [StreamOption] {

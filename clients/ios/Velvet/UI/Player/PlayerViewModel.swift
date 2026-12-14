@@ -356,11 +356,13 @@ final class PlayerViewModel: ObservableObject {
     // One deadline owns both startup and mid-playback recovery; no stacked
     // reconnects to the same stalled release before trying another candidate.
     private var failoverWatchdog = StreamFailoverWatchdog()
+    private var startupSnapshotAt: Int64?
     private var mediaGeneration: UInt64 = 0
     private var monotonicMs: Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1_000) }
-    private func resetStallDeadline() {
+    private func resetStallDeadline(automaticWithFallback: Bool = false) {
         failoverWatchdog.reset(nowMs: monotonicMs, generation: mediaGeneration,
-            positionMs: engine.positionMs, durationMs: engine.durationMs, established: sourceEstablished)
+            positionMs: engine.positionMs, durationMs: engine.durationMs, established: sourceEstablished,
+            automaticWithFallback: automaticWithFallback)
     }
 
     // MARK: - Init
@@ -607,6 +609,8 @@ final class PlayerViewModel: ObservableObject {
             return
         }
         let prepared = await streamRepo.refreshStartupReadiness(found, waitForReady: true)
+        guard !tornDown, !Task.isCancelled, curSeason == season, curEpisode == episode else { return }
+        startupSnapshotAt = monotonicMs
         let sorted = streamRepo.sortStreams(prepared, preferredQuality: settings.preferredQuality)
         let (ranked, verdicts) = await applyEpisodeVerdicts(sorted, season: season, episode: episode)
         guard !tornDown, !Task.isCancelled, curSeason == season, curEpisode == episode else { return }
@@ -705,7 +709,13 @@ final class PlayerViewModel: ObservableObject {
         errorMessage = nil
         canChooseStream = false
         currentStreamUrl = stream.url
-        resetStallDeadline()
+        let canMoveOn = automatic && shouldStart && !receivingTransfer && !sourceEstablished
+            && fallbackStreams.contains { alternative in
+                alternative.url != stream.url && !failedStreamUrls.contains(alternative.url)
+                    && alternative.startupReadiness?.status != "unavailable"
+                    && !isMismatch(alternative) && !isBlocked(alternative)
+            }
+        resetStallDeadline(automaticWithFallback: canMoveOn)
         isBuffering = true
         subtitleAvailable = false
         subtitleLabel = nil
@@ -891,11 +901,11 @@ final class PlayerViewModel: ObservableObject {
     /// The error screen appears only once the fallback list is exhausted or the
     /// established-playback recovery burst is exhausted. Unstarted candidates
     /// do not consume that budget; each distinct URL is tried at most once.
-    private func handlePlayerError(allowInPlaceRetry: Bool = true) {
+    private func handlePlayerError(allowInPlaceRetry: Bool = true, silentStartup: Bool = false) {
         guard !tornDown, !queueTransitionStarted, !hostStopped,
               !handoffHoldsPlayback, !handoffProgressSuspended else { return }
         #if os(tvOS)
-        if !swapping, !sourceEstablished, let stream = currentStream, engine.usesAppleVideoPipeline {
+        if !silentStartup, !swapping, !sourceEstablished, let stream = currentStream, engine.usesAppleVideoPipeline {
             if !engine.isUsingDirectPlayer {
                 // Even a file named .mp4 can actually be a Matroska remux.
                 retrySameSource(stream, using: .direct)
@@ -970,15 +980,32 @@ final class PlayerViewModel: ObservableObject {
             let retryID = UUID()
             sameSourceRetryID = retryID
             let candidates = fallbackStreams
+            let atStartup = !sourceEstablished
+            let recent = startupSnapshotAt.map { monotonicMs - $0 < 5_000 } ?? false
+            let useSnapshot = atStartup && recent && candidates.contains {
+                $0.startupReadiness?.status == "ready" && !isMismatch($0)
+            }
             sameSourceRetryTask = Task { [weak self] in
                 guard let self else { return }
-                let refreshed = await self.streamRepo.refreshStartupReadiness(candidates, waitForReady: false)
+                let refreshed: [StreamOption]
+                if useSnapshot { refreshed = candidates }
+                else if atStartup { refreshed = await self.streamRepo.quickStartupReadiness(candidates) }
+                else { refreshed = await self.streamRepo.refreshStartupReadiness(candidates, waitForReady: false) }
                 guard self.sameSourceRetryID == retryID else { return }
                 self.sameSourceRetryTask = nil
                 self.sameSourceRetryID = nil
                 guard !Task.isCancelled, !self.tornDown, self.mediaGeneration == generation,
                       !self.hostStopped, !self.queueTransitionStarted, !self.handoffHoldsPlayback,
                       !self.handoffProgressSuspended else { return }
+                if atStartup && !useSnapshot {
+                    self.startupSnapshotAt = self.monotonicMs
+                    let hints = Dictionary(refreshed.map { ($0.url, $0.startupReadiness) }, uniquingKeysWith: { first, _ in first })
+                    for index in self.allResolvedStreams.indices {
+                        if let hint = hints[self.allResolvedStreams[index].url] {
+                            self.allResolvedStreams[index].startupReadiness = hint
+                        }
+                    }
+                }
                 let sorted = self.streamRepo.sortStreams(refreshed, preferredQuality: self.settings.preferredQuality)
                 let safe = sorted.filter { !self.isMismatch($0) }
                 self.fallbackStreams = (safe + sorted.filter { self.isMismatch($0) }).filter {
@@ -1390,7 +1417,7 @@ final class PlayerViewModel: ObservableObject {
             if lastKnownPositionMs > 1_000 {
                 pendingSeek = PendingSeek(positionMs: lastKnownPositionMs, guardNearEnd: false)
             }
-            play(stream: stream)
+            play(stream: stream, automatic: false)
         } else {
             load()
         }
@@ -1799,7 +1826,7 @@ final class PlayerViewModel: ObservableObject {
             eligible: !tornDown && !hostStopped && !swapping && !queueTransitionStarted
                 && !endedHandled && !sessionFinished && engine.stateNow != .ended
         ) {
-            handlePlayerError()
+            handlePlayerError(silentStartup: failoverWatchdog.fastStartup)
             return 0
         }
         maybeTriggerUpNext(pos: pos, dur: dur)
@@ -2261,6 +2288,7 @@ final class PlayerViewModel: ObservableObject {
             episodeVerdicts = pre.verdicts
             let refreshed = await streamRepo.refreshStartupReadiness(pre.all, waitForReady: true)
             guard !tornDown, !Task.isCancelled, curSeason == ep.season, curEpisode == ep.number else { return }
+            startupSnapshotAt = monotonicMs
             allResolvedStreams = streamRepo.sortStreams(refreshed, preferredQuality: settings.preferredQuality)
             streams = allResolvedStreams.filter { !isBlocked($0) }
             playBest(from: streams)

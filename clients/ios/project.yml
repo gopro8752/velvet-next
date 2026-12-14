@@ -69,8 +69,6 @@ targets:
     settings:
       base:
         OTHER_LDFLAGS: '$(inherited) "$(DERIVED_FILE_DIR)/libvelvet_ffi.a"'
-        ENABLE_USER_SCRIPT_SANDBOXING: false
-        SWIFT_OBJC_BRIDGING_HEADER: Compat/VelvetWebKit.h
         PRODUCT_BUNDLE_IDENTIFIER: tv.velvet.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.10"

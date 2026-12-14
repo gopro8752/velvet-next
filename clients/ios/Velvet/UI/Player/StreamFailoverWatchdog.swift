@@ -13,9 +13,11 @@ struct StreamFailoverWatchdog {
     private var hasDuration = false
     private var hasPlayed = false
     private var triggered = false
+    private(set) var fastStartup = false
 
     mutating func reset(nowMs: Int64, generation: UInt64, positionMs: Int64 = 0,
-                        bufferedPositionMs: Int64 = 0, durationMs: Int64 = 0, established: Bool = false) {
+                        bufferedPositionMs: Int64 = 0, durationMs: Int64 = 0, established: Bool = false,
+                        automaticWithFallback: Bool = false) {
         self.generation = generation
         bufferingStartedAt = nowMs
         lastProgressAt = nowMs
@@ -23,6 +25,8 @@ struct StreamFailoverWatchdog {
         lastBufferedPositionMs = max(bufferedPositionMs, 0)
         hasDuration = durationMs > 0
         hasPlayed = established
+        fastStartup = automaticWithFallback && !established && !hasDuration
+            && lastPositionMs == 0 && lastBufferedPositionMs == 0
         triggered = false
     }
 
@@ -45,6 +49,8 @@ struct StreamFailoverWatchdog {
         lastBufferedPositionMs = buffered
         hasDuration = hasDuration || durationMs > 0
 
+        // A real sign of life permanently restores the normal startup budget.
+        if progressed { fastStartup = false }
         guard eligible, playWhenReady, !suppressed, buffering || isPlaying else {
             bufferingStartedAt = nil
             lastProgressAt = nowMs
@@ -65,7 +71,7 @@ struct StreamFailoverWatchdog {
         }
         if progressed { lastProgressAt = nowMs }
         guard !triggered else { return false }
-        triggered = velvet_failover(nowMs, bufferingStartedAt ?? nowMs, lastProgressAt, 0, hasPlayed)
+        triggered = velvet_failover(nowMs, bufferingStartedAt ?? nowMs, lastProgressAt, 0, hasPlayed, fastStartup)
         return triggered
     }
 }

@@ -38,8 +38,8 @@ JNIEXPORT jboolean JNICALL METHOD(completed)(RECEIVER, jlong position, jlong dur
 }
 
 JNIEXPORT jboolean JNICALL METHOD(failover)(RECEIVER, jlong now, jlong start, jlong progress,
-                                            jlong retry, jboolean established) {
-    return velvet_failover(now, start, progress, retry, established);
+                                            jlong retry, jboolean established, jboolean fast_startup) {
+    return velvet_failover(now, start, progress, retry, established, fast_startup);
 }
 
 JNIEXPORT jboolean JNICALL METHOD(rebuffer)(RECEIVER, jboolean buffering, jboolean eligible,

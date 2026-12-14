@@ -48,8 +48,9 @@ pub extern "C" fn velvet_failover(
     progress: i64,
     retry: i64,
     established: bool,
+    fast_startup: bool,
 ) -> bool {
-    playback::should_failover(now, start, progress, retry, established)
+    playback::should_failover(now, start, progress, retry, established, fast_startup)
 }
 #[no_mangle]
 pub extern "C" fn velvet_completed(position: i64, duration: i64) -> bool {

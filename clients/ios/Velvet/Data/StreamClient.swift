@@ -108,12 +108,25 @@ final class StreamClient: StreamRepository {
     /// Read one cached snapshot for the whole list; the backend discovers media
     /// concurrently without tying up the client or its playback connections.
     func refreshStartupReadiness(_ streams: [StreamOption], waitForReady: Bool) async -> [StreamOption] {
+        await readiness(streams, budget: waitForReady ? 3.5 : 2, singlePass: false)
+    }
+
+    func quickStartupReadiness(_ streams: [StreamOption]) async -> [StreamOption] {
+        await readiness(streams, budget: 0.45, singlePass: true)
+    }
+
+    private func readiness(_ streams: [StreamOption], budget: TimeInterval, singlePass: Bool) async -> [StreamOption] {
         let (backend, token) = await MainActor.run { (settings.syncUrl, settings.syncToken) }
         let indices = streams.indices.filter { StreamLookahead.belongsToBackend(streams[$0].url, base: backend) }
         guard !indices.isEmpty else { return streams }
         var updated = streams
-        for index in indices { updated[index].startupReadiness = nil }
-        let deadline = Date().addingTimeInterval(waitForReady ? 3.5 : 2)
+        for index in indices {
+            // A timeout alone cannot clear the server's unavailable verdict.
+            if !singlePass || updated[index].startupReadiness?.status != "unavailable" {
+                updated[index].startupReadiness = nil
+            }
+        }
+        let deadline = Date().addingTimeInterval(budget)
         repeat {
             for offset in stride(from: 0, to: indices.count, by: 256) {
                 let remaining = deadline.timeIntervalSinceNow
@@ -148,7 +161,7 @@ final class StreamClient: StreamRepository {
                     return updated
                 } else { return updated }
             }
-            if updated.contains(where: { $0.startupReadiness?.status == "ready" }) { break }
+            if singlePass || updated.contains(where: { $0.startupReadiness?.status == "ready" }) { break }
             try? await Task.sleep(nanoseconds: 200_000_000)
         } while !Task.isCancelled && deadline.timeIntervalSinceNow > 0
         return updated
